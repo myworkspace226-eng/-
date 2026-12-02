@@ -1,0 +1,695 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  ShieldAlert,
+  UserCheck,
+  Briefcase,
+  XCircle,
+  Clock,
+} from 'lucide-react';
+import { ApplicationRecord, PrintexDatabase } from '../types/hr';
+import {
+  applyManagerDecision,
+  inspectEmployeeCode,
+  startEmploymentPeriod,
+} from '../services/hrOperations';
+import { getTodayISO, suggestNextEmployeeCode } from '../utils/validation';
+import { AR } from '../strings/ar';
+
+interface ApplicationWorkflowPanelProps {
+  db: PrintexDatabase;
+  applicationId: string;
+  isReadOnly: boolean;
+  onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
+}
+
+export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> = ({
+  db,
+  applicationId,
+  isReadOnly,
+  onCommitDatabase,
+}) => {
+  const application = useMemo(
+    () => db.applications.find((a) => a.id === applicationId) || null,
+    [db.applications, applicationId]
+  );
+
+  const person = useMemo(
+    () => (application ? db.people.find((p) => p.id === application.personId) || null : null),
+    [db.people, application]
+  );
+
+  const linkedPeriod = useMemo(
+    () =>
+      application?.employmentPeriodId
+        ? db.employmentPeriods.find((p) => p.id === application.employmentPeriodId) || null
+        : null,
+    [db.employmentPeriods, application]
+  );
+
+  const personActivePeriod = useMemo(() => {
+    if (!person) return null;
+    return (
+      db.employmentPeriods.find(
+        (p) => !p.archived && p.personId === person.id && p.status === 'نشط'
+      ) || null
+    );
+  }, [db.employmentPeriods, person]);
+
+  // Manager Decision Form State
+  const [decision, setDecision] = useState<'معتمد' | 'مرفوض' | 'لم يحضر'>('معتمد');
+  const [department, setDepartment] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
+  const [monthlySalary, setMonthlySalary] = useState('');
+  const [approvalDate, setApprovalDate] = useState(getTodayISO());
+  const [managerNotes, setManagerNotes] = useState('');
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [decisionErrors, setDecisionErrors] = useState<Record<string, string>>({});
+  const [decisionSavedMsg, setDecisionSavedMsg] = useState(false);
+  const [isSavingDecision, setIsSavingDecision] = useState(false);
+
+  // Start Work Form State
+  const suggestedCode = useMemo(() => suggestNextEmployeeCode(db), [db]);
+  const [actualStartDate, setActualStartDate] = useState(getTodayISO());
+  const [employeeCodeInput, setEmployeeCodeInput] = useState(String(suggestedCode));
+  const [startError, setStartError] = useState<string | null>(null);
+  const [isStartingWork, setIsStartingWork] = useState(false);
+
+  useEffect(() => {
+    if (!application) return;
+    if (application.status === 'مرفوض' || application.status === 'لم يحضر') {
+      setDecision(application.status);
+    } else {
+      setDecision('معتمد');
+    }
+    setDepartment(application.department || db.settings.departments[0] || '');
+    setJobTitle(application.jobTitle || db.settings.jobTitles[0] || '');
+    setMonthlySalary(
+      application.monthlySalary !== undefined ? String(application.monthlySalary) : ''
+    );
+    setApprovalDate(application.approvalDate || getTodayISO());
+    setManagerNotes(application.managerNotes || '');
+    setRejectionReason(application.rejectionOrNoShowReason || '');
+    setDecisionErrors({});
+    setDecisionSavedMsg(false);
+    setStartError(null);
+  }, [application?.id, application?.status]);
+
+  useEffect(() => {
+    setEmployeeCodeInput(String(suggestedCode));
+  }, [suggestedCode, applicationId]);
+
+  if (!application || !person) {
+    return null;
+  }
+
+  const parsedCode = Number(employeeCodeInput.trim());
+  const codeInspection = useMemo(() => {
+    if (!employeeCodeInput.trim() || !Number.isInteger(parsedCode) || parsedCode <= 0) {
+      return null;
+    }
+    return inspectEmployeeCode(db, parsedCode);
+  }, [db, employeeCodeInput, parsedCode]);
+
+  const handleSaveDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnly) return;
+
+    const errs: Record<string, string> = {};
+    if (decision === 'معتمد') {
+      if (!department.trim()) errs.department = 'اختر القسم المطلوب.';
+      if (!jobTitle.trim()) errs.jobTitle = 'اختر الوظيفة المطلوبة.';
+      const salaryNum = Number(monthlySalary);
+      if (!monthlySalary.trim() || !Number.isFinite(salaryNum) || salaryNum <= 0) {
+        errs.monthlySalary = 'أدخل راتبًا شهريًا صحيحًا أكبر من صفر.';
+      }
+      if (!approvalDate) errs.approvalDate = 'تاريخ الموافقة مطلوب.';
+    } else {
+      if (!rejectionReason.trim()) {
+        errs.rejectionReason = 'ملاحظة السبب إلزامية عند الرفض أو عدم الحضور.';
+      }
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setDecisionErrors(errs);
+      setDecisionSavedMsg(false);
+      return;
+    }
+
+    setIsSavingDecision(true);
+    setDecisionErrors({});
+    try {
+      const nextDb = applyManagerDecision(db, {
+        applicationId: application.id,
+        decision,
+        department,
+        jobTitle,
+        monthlySalary: decision === 'معتمد' ? Number(monthlySalary) : undefined,
+        approvalDate: decision === 'معتمد' ? approvalDate : undefined,
+        managerNotes,
+        rejectionOrNoShowReason: decision !== 'معتمد' ? rejectionReason : undefined,
+      });
+      await onCommitDatabase(nextDb);
+      setDecisionSavedMsg(true);
+    } catch (err) {
+      setDecisionErrors({
+        general: err instanceof Error ? err.message : 'تعذر حفظ قرار المدير.',
+      });
+    } finally {
+      setIsSavingDecision(false);
+    }
+  };
+
+  const handleStartWork = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnly) return;
+
+    if (personActivePeriod) {
+      setStartError(
+        `${AR.workflow.activePersonConflictPrefix} (${personActivePeriod.employeeCode}) ${AR.workflow.activePersonConflictSuffix}`
+      );
+      return;
+    }
+    if (!actualStartDate) {
+      setStartError('تاريخ المباشرة الفعلية مطلوب.');
+      return;
+    }
+    if (!Number.isInteger(parsedCode) || parsedCode <= 0) {
+      setStartError(AR.workflow.codeInvalidError);
+      return;
+    }
+    if (codeInspection?.activeConflictPeriod) {
+      setStartError(
+        `${AR.workflow.codeActiveConflictPrefix} ${
+          codeInspection.activeConflictPerson?.fullNameAr || '—'
+        }`
+      );
+      return;
+    }
+
+    setIsStartingWork(true);
+    setStartError(null);
+    try {
+      const nextDb = startEmploymentPeriod(db, {
+        applicationId: application.id,
+        actualStartDate,
+        employeeCode: parsedCode,
+      });
+      await onCommitDatabase(nextDb);
+    } catch (err) {
+      setStartError(
+        err instanceof Error ? err.message : 'تعذر تسجيل المباشرة وفتح فترة العمل.'
+      );
+    } finally {
+      setIsStartingWork(false);
+    }
+  };
+
+  const getStatusBadge = (status: ApplicationRecord['status']) => {
+    switch (status) {
+      case 'باشر':
+        return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+      case 'معتمد':
+        return 'bg-sky-50 text-[#14476B] border-sky-200';
+      case 'مرفوض':
+        return 'bg-red-50 text-red-800 border-red-200';
+      case 'لم يحضر':
+        return 'bg-amber-50 text-amber-800 border-amber-200';
+      default:
+        return 'bg-slate-100 text-slate-800 border-slate-200';
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Workflow Header */}
+      <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-bold text-slate-900">
+            {AR.workflow.sectionTitlePrefix}{' '}
+            <span className="font-mono tabular-nums text-[#14476B]">
+              {application.applicationNumber}
+            </span>
+          </div>
+          <div className="text-xs text-slate-600 mt-0.5">
+            المتقدم: <strong>{person.fullNameAr}</strong> · تاريخ التقديم:{' '}
+            <span className="tabular-nums">{application.registrationDate}</span>
+          </div>
+        </div>
+        <span
+          className={`px-2.5 py-1 text-xs font-bold rounded border ${getStatusBadge(
+            application.status
+          )}`}
+        >
+          {application.status}
+        </span>
+      </div>
+
+      {/* Already Started State */}
+      {application.status === 'باشر' && linkedPeriod && (
+        <section className="p-4 bg-emerald-50 border border-emerald-300 rounded-md space-y-2">
+          <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+            <span>{AR.workflow.startedSuccessTitle}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-emerald-900">
+            <span>
+              {AR.workflow.startedPeriodCodeLabel}{' '}
+              <strong className="font-mono tabular-nums text-sm">
+                {linkedPeriod.employeeCode}
+              </strong>
+            </span>
+            <span>
+              {AR.workflow.startedPeriodDateLabel}{' '}
+              <strong className="tabular-nums">{linkedPeriod.actualStartDate}</strong>
+            </span>
+            <span>
+              القسم: <strong>{linkedPeriod.department}</strong>
+            </span>
+            <span>
+              الوظيفة: <strong>{linkedPeriod.jobTitle}</strong>
+            </span>
+            {linkedPeriod.monthlySalary !== undefined && (
+              <span className="tabular-nums">
+                الراتب: <strong>{linkedPeriod.monthlySalary}</strong> {AR.common.egp}
+              </span>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Manager Decision Form (Editable when not started yet) */}
+      {application.status !== 'باشر' && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3.5">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+            <div className="flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-[#14476B]" />
+              <h3 className="text-sm font-bold text-slate-900">
+                {AR.workflow.managerSectionTitle}
+              </h3>
+            </div>
+            {(application.status === 'مرفوض' || application.status === 'لم يحضر') && (
+              <span className="text-xs font-semibold text-slate-600">
+                {AR.workflow.rejectedOrNoShowBannerPrefix} {application.status}
+              </span>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveDecision} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {AR.workflow.decisionLabel}
+              </label>
+              <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200">
+                <button
+                  type="button"
+                  disabled={isReadOnly}
+                  onClick={() => {
+                    setDecision('معتمد');
+                    setDecisionErrors({});
+                    setDecisionSavedMsg(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded transition-colors ${
+                    decision === 'معتمد'
+                      ? 'bg-[#14476B] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{AR.workflow.decisionApprove}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isReadOnly}
+                  onClick={() => {
+                    setDecision('مرفوض');
+                    setDecisionErrors({});
+                    setDecisionSavedMsg(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded transition-colors ${
+                    decision === 'مرفوض'
+                      ? 'bg-red-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>{AR.workflow.decisionReject}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isReadOnly}
+                  onClick={() => {
+                    setDecision('لم يحضر');
+                    setDecisionErrors({});
+                    setDecisionSavedMsg(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded transition-colors ${
+                    decision === 'لم يحضر'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{AR.workflow.decisionNoShow}</span>
+                </button>
+              </div>
+            </div>
+
+            {decision === 'معتمد' ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.departmentLabel} <span className="text-red-600">*</span>
+                  </label>
+                  <select
+                    value={department}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setDepartment(e.target.value);
+                      if (decisionErrors.department) {
+                        setDecisionErrors({ ...decisionErrors, department: '' });
+                      }
+                    }}
+                    className={`w-full px-3 py-1.5 text-sm bg-white border rounded focus:outline-none focus:border-[#14476B] ${
+                      decisionErrors.department ? 'border-red-500' : 'border-slate-300'
+                    }`}
+                  >
+                    <option value="">{AR.workflow.departmentSelectDefault}</option>
+                    {db.settings.departments.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                  {decisionErrors.department && (
+                    <p className="mt-1 text-xs text-red-700">
+                      {decisionErrors.department}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.jobTitleLabel} <span className="text-red-600">*</span>
+                  </label>
+                  <select
+                    value={jobTitle}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setJobTitle(e.target.value);
+                      if (decisionErrors.jobTitle) {
+                        setDecisionErrors({ ...decisionErrors, jobTitle: '' });
+                      }
+                    }}
+                    className={`w-full px-3 py-1.5 text-sm bg-white border rounded focus:outline-none focus:border-[#14476B] ${
+                      decisionErrors.jobTitle ? 'border-red-500' : 'border-slate-300'
+                    }`}
+                  >
+                    <option value="">{AR.workflow.jobTitleSelectDefault}</option>
+                    {db.settings.jobTitles.map((job) => (
+                      <option key={job} value={job}>
+                        {job}
+                      </option>
+                    ))}
+                  </select>
+                  {decisionErrors.jobTitle && (
+                    <p className="mt-1 text-xs text-red-700">
+                      {decisionErrors.jobTitle}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.salaryLabel} <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step="any"
+                    value={monthlySalary}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setMonthlySalary(e.target.value);
+                      if (decisionErrors.monthlySalary) {
+                        setDecisionErrors({ ...decisionErrors, monthlySalary: '' });
+                      }
+                    }}
+                    placeholder={AR.workflow.salaryPlaceholder}
+                    className={`w-full px-3 py-1.5 text-sm tabular-nums ltr-field text-right border rounded focus:outline-none focus:border-[#14476B] ${
+                      decisionErrors.monthlySalary ? 'border-red-500' : 'border-slate-300'
+                    }`}
+                  />
+                  {decisionErrors.monthlySalary && (
+                    <p className="mt-1 text-xs text-red-700">
+                      {decisionErrors.monthlySalary}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.approvalDateLabel} <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={approvalDate}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setApprovalDate(e.target.value);
+                      if (decisionErrors.approvalDate) {
+                        setDecisionErrors({ ...decisionErrors, approvalDate: '' });
+                      }
+                    }}
+                    className={`w-full px-3 py-1.5 text-sm tabular-nums border rounded focus:outline-none focus:border-[#14476B] ${
+                      decisionErrors.approvalDate ? 'border-red-500' : 'border-slate-300'
+                    }`}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {AR.workflow.approvalDateHint}
+                  </p>
+                  {decisionErrors.approvalDate && (
+                    <p className="mt-1 text-xs text-red-700">
+                      {decisionErrors.approvalDate}
+                    </p>
+                  )}
+                </div>
+
+                <div className="md:col-span-2 lg:col-span-4">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.managerNotesLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={managerNotes}
+                    disabled={isReadOnly}
+                    onChange={(e) => setManagerNotes(e.target.value)}
+                    placeholder={AR.workflow.managerNotesPlaceholder}
+                    className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.reasonLabel}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={rejectionReason}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setRejectionReason(e.target.value);
+                      if (decisionErrors.rejectionReason) {
+                        setDecisionErrors({ ...decisionErrors, rejectionReason: '' });
+                      }
+                    }}
+                    placeholder={AR.workflow.reasonPlaceholder}
+                    className={`w-full px-3 py-1.5 text-sm border rounded focus:outline-none focus:border-[#14476B] ${
+                      decisionErrors.rejectionReason
+                        ? 'border-red-500'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                  {decisionErrors.rejectionReason && (
+                    <p className="mt-1 text-xs font-medium text-red-700">
+                      {decisionErrors.rejectionReason}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.managerNotesLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={managerNotes}
+                    disabled={isReadOnly}
+                    onChange={(e) => setManagerNotes(e.target.value)}
+                    placeholder={AR.workflow.managerNotesPlaceholder}
+                    className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {decisionErrors.general && (
+              <p className="text-xs font-medium text-red-700">
+                {decisionErrors.general}
+              </p>
+            )}
+
+            {decisionSavedMsg && (
+              <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-800">
+                {AR.workflow.decisionSavedNotice}
+              </div>
+            )}
+
+            {!isReadOnly && (
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={isSavingDecision}
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] disabled:opacity-50 rounded transition-colors"
+                >
+                  {isSavingDecision
+                    ? AR.common.saving
+                    : application.status === 'معتمد'
+                      ? AR.workflow.updateDecisionButton
+                      : AR.workflow.saveDecisionButton}
+                </button>
+              </div>
+            )}
+          </form>
+        </section>
+      )}
+
+      {/* Start Work Section (Only when Approved) */}
+      {application.status === 'معتمد' && (
+        <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3.5">
+          <div className="flex items-center gap-2 pb-2.5 border-b border-slate-200">
+            <Briefcase className="w-4 h-4 text-[#14476B]" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {AR.workflow.startWorkSectionTitle}
+            </h3>
+          </div>
+
+          {personActivePeriod ? (
+            <div className="p-3.5 bg-red-50 border border-red-300 rounded-md flex items-start gap-2.5 text-xs text-red-900">
+              <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              <div className="font-semibold">
+                {AR.workflow.activePersonConflictPrefix} ({personActivePeriod.employeeCode}){' '}
+                منذ <span className="tabular-nums">{personActivePeriod.actualStartDate}</span>{' '}
+                {AR.workflow.activePersonConflictSuffix}
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleStartWork} className="space-y-3.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.actualStartDateLabel} <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={actualStartDate}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setActualStartDate(e.target.value);
+                      setStartError(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-sm tabular-nums border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.employeeCodeLabel} <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={employeeCodeInput}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setEmployeeCodeInput(e.target.value);
+                      setStartError(null);
+                    }}
+                    className={`w-full px-3 py-1.5 text-sm font-mono tabular-nums ltr-field text-right border rounded focus:outline-none focus:border-[#14476B] ${
+                      codeInspection?.activeConflictPeriod
+                        ? 'border-red-500 bg-red-50/40'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                    {AR.workflow.suggestedCodeHintPrefix} <strong>{suggestedCode}</strong>
+                  </p>
+                </div>
+              </div>
+
+              {/* Active Code Conflict -> RED BLOCK */}
+              {codeInspection?.activeConflictPeriod && (
+                <div className="p-3 bg-red-50 border border-red-300 rounded flex items-start gap-2 text-xs text-red-900">
+                  <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold">
+                      {AR.workflow.codeActiveConflictPrefix}{' '}
+                      {codeInspection.activeConflictPerson?.fullNameAr || 'غير معروف'}
+                    </div>
+                    <div className="text-red-800 mt-0.5 tabular-nums">
+                      القسم: {codeInspection.activeConflictPeriod.department || '—'} ·
+                      تاريخ المباشرة: {codeInspection.activeConflictPeriod.actualStartDate}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Historical Code Only -> AMBER SMALL NOTICE (ALLOWED) */}
+              {!codeInspection?.activeConflictPeriod &&
+                codeInspection &&
+                codeInspection.historicalPeriods.length > 0 && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-300 rounded flex items-start gap-2 text-xs text-amber-950">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold">
+                        {AR.workflow.codeHistoricalNoticePrefix}
+                      </span>{' '}
+                      {codeInspection.historicalPeriods
+                        .map(
+                          (item) =>
+                            `${item.person?.fullNameAr || 'عامل سابق'} (انتهى ${
+                              item.period.endDate || '—'
+                            })`
+                        )
+                        .join('، ')}
+                    </div>
+                  </div>
+                )}
+
+              {startError && (
+                <p className="text-xs font-semibold text-red-700">{startError}</p>
+              )}
+
+              {!isReadOnly && (
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={
+                      isStartingWork || Boolean(codeInspection?.activeConflictPeriod)
+                    }
+                    className="px-5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded transition-colors whitespace-nowrap"
+                  >
+                    {isStartingWork ? AR.common.saving : AR.workflow.startWorkButton}
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+        </section>
+      )}
+    </div>
+  );
+};

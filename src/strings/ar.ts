@@ -9,11 +9,17 @@ export const AR = {
     nav: {
       newHiring: 'تعيين جديد',
       people: 'العاملون والمتقدمون',
+      exit: 'تسجيل خروج',
+      auditLog: 'سجل التعديلات',
+      settings: 'الإعدادات',
     },
     headers: {
       newHiring: 'تسجيل طلب تعيين جديد',
       personProfile: 'ملف العامل',
       peopleList: 'سجل العاملين والمتقدمين',
+      exit: 'تسجيل خروج عامل',
+      auditLog: 'سجل التعديلات (للقراءة فقط)',
+      settings: 'إعدادات النظام والقوائم',
     },
     metrics: {
       people: 'المسجلون',
@@ -44,6 +50,16 @@ export const AR = {
     egp: 'ج.م',
     yes: 'نعم',
     no: 'لا',
+    add: 'إضافة',
+    delete: 'حذف',
+    edit: 'تعديل',
+    save: 'حفظ',
+  },
+
+  nationalIdInfo: {
+    birthDateLabel: 'تاريخ الميلاد:',
+    genderLabel: 'النوع:',
+    governorateLabel: 'المحافظة:',
   },
 
   hiring: {
@@ -156,6 +172,47 @@ export const AR = {
     },
   },
 
+  workflow: {
+    sectionTitlePrefix: 'استكمال إجراءات الطلب رقم',
+    managerSectionTitle: 'قرار مدير المصنع',
+    decisionLabel: 'القرار',
+    decisionApprove: 'اعتماد التعيين',
+    decisionReject: 'رفض الطلب',
+    decisionNoShow: 'لم يحضر',
+    departmentLabel: 'القسم',
+    departmentSelectDefault: '-- اختر القسم --',
+    jobTitleLabel: 'الوظيفة',
+    jobTitleSelectDefault: '-- اختر الوظيفة --',
+    salaryLabel: 'الراتب الشهري (ج.م)',
+    salaryPlaceholder: 'مثال: 6500',
+    approvalDateLabel: 'تاريخ الموافقة',
+    approvalDateHint: 'تنبيه: تاريخ الموافقة ليس تاريخ بدء العمل الفعلي.',
+    managerNotesLabel: 'ملاحظات المدير',
+    managerNotesPlaceholder: 'أي ملاحظات إضافية من مدير المصنع...',
+    reasonLabel: 'سبب الرفض أو عدم الحضور *',
+    reasonPlaceholder: 'اكتب سبب الرفض أو عدم الحضور بوضوح...',
+    saveDecisionButton: 'حفظ قرار المدير',
+    updateDecisionButton: 'تعديل قرار الاعتماد',
+    decisionSavedNotice: 'تم حفظ قرار المدير بنجاح.',
+
+    startWorkSectionTitle: 'تسجيل المباشرة الفعلية وإصدار الكود الوظيفي',
+    actualStartDateLabel: 'تاريخ المباشرة الفعلية',
+    employeeCodeLabel: 'الكود الوظيفي',
+    suggestedCodeHintPrefix: 'الاقتراح التلقائي:',
+    activePersonConflictPrefix:
+      'لا يمكن تسجيل المباشرة: هذا العامل على رأس العمل حاليًا بكود',
+    activePersonConflictSuffix: '— يجب إنهاء خدمته أولًا قبل فتح فترة عمل جديدة.',
+    codeActiveConflictPrefix: 'ممنوع الحفظ: هذا الكود يحمله حاليًا عامل على رأس العمل:',
+    codeHistoricalNoticePrefix:
+      'تنبيه: هذا الكود ظهر سابقًا في فترات تاريخية مغلقة (مسموح بإعادة استخدامه):',
+    codeInvalidError: 'الكود الوظيفي يجب أن يكون رقمًا صحيحًا موجبًا.',
+    startWorkButton: 'تأكيد المباشرة وفتح فترة العمل',
+    startedSuccessTitle: 'تمت المباشرة وفتح فترة العمل بنجاح',
+    startedPeriodCodeLabel: 'الكود الوظيفي:',
+    startedPeriodDateLabel: 'تاريخ المباشرة:',
+    rejectedOrNoShowBannerPrefix: 'حالة الطلب الحالية:',
+  },
+
   people: {
     searchPlaceholder:
       'ابحث بالرقم القومي، رقم الجواز، الاسم (عربي/إنجليزي)، الكود الوظيفي، أو رقم المحمول...',
@@ -191,6 +248,7 @@ export const AR = {
       statusRegistered: 'مسجل',
       statusBannedBadge: 'محظور',
       statusArchivedBadge: 'مؤرشف',
+      quickExitBadge: 'خروج سريع',
     },
     profile: {
       backToList: 'العودة إلى القائمة',
@@ -221,12 +279,15 @@ export const AR = {
       periodsColStatus: 'الحالة',
       periodsColAction: 'إجراء',
       endServiceButton: 'إنهاء خدمة',
+      startDateUnknownTag: 'غير محدد مسبقًا',
 
       appsSectionTitle: 'طلبات التوظيف',
       noApps: 'لا توجد طلبات توظيف مسجلة لهذا الشخص.',
       appNumberPrefix: 'طلب رقم',
       appRegDatePrefix: 'تاريخ التقديم:',
       appStatusPrefix: 'الحالة:',
+      continueAppButton: 'قرار المدير / المباشرة',
+      hideWorkflowButton: 'إخفاء الإجراء',
       toggleDocsHide: 'إخفاء المسوغات',
       toggleDocsShowPrefix: 'المسوغات',
       toggleAttachmentsPrefix: 'المرفقات',
@@ -277,13 +338,79 @@ export const AR = {
         banOnExitLabel: 'حظر هذا العامل من إعادة التعيين مستقبلًا',
         banOnExitReasonPlaceholder: 'اكتب سبب الحظر...',
         exitDateRequired: 'تاريخ انتهاء الخدمة مطلوب.',
-        exitBeforeStartPrefix: 'تاريخ انتهاء الخدمة لا يسبق تاريخ المباشرة',
         banReasonRequired: 'يجب كتابة سبب الحظر عند تفعيل خيار الحظر.',
         submitButton: 'تأكيد إنهاء الخدمة',
-        auditExitDate: 'تاريخ انتهاء الخدمة',
-        auditExitReason: 'سبب الخروج',
       },
     },
+  },
+
+  exitScreen: {
+    tabRegistered: 'خروج عامل على رأس العمل',
+    tabQuickExit: 'خروج سريع (لمن لا ملف له)',
+    searchTitle: 'البحث عن العامل النشط',
+    searchPlaceholder: 'ابحث بالرقم القومي أو الكود الوظيفي أو الاسم...',
+    noActiveWorkers: 'لا يوجد عمال على رأس العمل حاليًا.',
+    noMatchingActiveWorkers: 'لا يوجد عامل على رأس العمل مطابق لبحثك.',
+    selectWorkerHint: 'اختر العامل من القائمة لإغلاق فترة عمله الحالية.',
+    selectedWorkerCardTitle: 'بيانات الفترة النشطة المحددة',
+    exitFormTitle: 'بيانات إنهاء الخدمة',
+    exitSuccessBanner: 'تم تسجيل خروج العامل وإغلاق فترة عمله بنجاح، مع بقاء سجله محفوظًا.',
+
+    quickExitTitle: 'خروج سريع — عامل لم يُفتح له ملف سابقًا بالنظام',
+    quickExitHint:
+      'يُستخدم للعمال المعينين قبل تشغيل النظام: ينشئ سجلًا مصغرًا باسم العامل وكوده وتاريخ خروجه.',
+    quickNameLabel: 'اسم العامل *',
+    quickNamePlaceholder: 'الاسم الكامل للعامل',
+    quickCodeLabel: 'الكود الوظيفي *',
+    quickCodePlaceholder: 'مثال: 412',
+    quickStartDateLabel: 'تاريخ التعيين (إن عُرف)',
+    quickDeptLabel: 'القسم (اختياري)',
+    quickJobLabel: 'الوظيفة (اختياري)',
+    quickExitDateLabel: 'تاريخ الخروج *',
+    quickExitReasonLabel: 'سبب الخروج *',
+    quickExitNoteLabel: 'ملاحظات الخروج',
+    quickSubmitButton: 'حفظ سجل الخروج السريع',
+    quickSuccessBanner: 'تم حفظ سجل الخروج السريع بنجاح في الأرشيف التاريخي.',
+  },
+
+  auditLog: {
+    title: 'سجل التعديلات التلقائي (قراءة فقط)',
+    subtitle:
+      'تُسجل هنا تلقائيًا كل تغييرات الرقم القومي، الجواز، الاسم، الراتب، القسم، الوظيفة، الكود، التواريخ الأربعة، حالة الطلب، وسبب الخروج. لا يُسمح بالتعديل أو الحذف.',
+    searchPlaceholder: 'بحث باسم العامل أو رقم الطلب أو الكود أو الحقل...',
+    fieldFilterAll: 'كل الحقول',
+    emptyTitle: 'لا توجد حركات تعديل مسجلة بعد.',
+    emptyHint:
+      'ستظهر هنا تلقائيًا جميع تغييرات البيانات الأساسية وقرارات المدير والمباشرة وإنهاء الخدمة.',
+    colTimestamp: 'التاريخ والوقت',
+    colRecord: 'السجل',
+    colField: 'الحقل',
+    colOldValue: 'القيمة القديمة',
+    colNewValue: 'القيمة الجديدة',
+  },
+
+  settings: {
+    highestCodeSectionTitle: 'إعدادات الأكواد الوظيفية',
+    highestCodeLabel: 'أعلى كود مستخدم في الرواتب حاليًا',
+    highestCodeHint:
+      'يُستخدم هذا الرقم لحساب الكود المقترح عند المباشرة: (أكبر كود في قاعدة البيانات أو هذا الرقم أيهما أكبر + 1).',
+    saveHighestCodeButton: 'حفظ الرقم',
+    highestCodeSaved: 'تم حفظ أعلى كود مستخدم في الرواتب.',
+    highestCodeError: 'يرجى إدخال رقم صحيح غير سالب (0 أو أكبر).',
+
+    listsSectionTitle: 'القوائم المنسدلة القابلة للتعديل',
+    listsSectionHint:
+      'يمكنك إضافة أو تعديل أو إزالة العناصر المستخدمة في شاشات التعيين والمباشرة والخروج.',
+    listNames: {
+      departments: 'الأقسام',
+      jobTitles: 'الوظائف',
+      stations: 'محطات المواصلات',
+      exitReasons: 'أسباب الترك',
+    },
+    addItemPlaceholder: 'أضف بندًا جديدًا...',
+    duplicateItemError: 'هذا البند موجود بالفعل في القائمة.',
+    emptyItemError: 'اكتب اسم البند قبل الإضافة.',
+    minOneItemError: 'يجب الإبقاء على بند واحد على الأقل في القائمة.',
   },
 
   historyModal: {

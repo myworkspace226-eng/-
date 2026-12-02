@@ -47,6 +47,7 @@ export interface PersonRecord {
   notes: string;
   isBannedFromRehire: boolean;
   banReason?: string;
+  isQuickExitRecord?: boolean;
   archived?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -88,6 +89,7 @@ export interface EmploymentPeriodRecord {
   jobTitle: string;
   monthlySalary?: number;
   actualStartDate: string; // YYYY-MM-DD (Date 3)
+  startDateUnknown?: boolean;
   endDate?: string; // YYYY-MM-DD (Date 4)
   exitReason?: ExitReason | string;
   exitNote?: string;
@@ -120,6 +122,7 @@ export interface CompanyHeaderSettings {
 
 export interface AppSettings {
   initialHeadcount: number;
+  highestPayrollCode: number;
   departments: string[];
   jobTitles: string[];
   stations: string[];

@@ -26,6 +26,7 @@ import {
   generateId,
   generateNextApplicationNumber,
   getTodayISO,
+  parseEgyptianNationalId,
   validateNationalId,
   validatePassport,
   validatePhone,
@@ -33,6 +34,7 @@ import {
 import { compressImageToJpeg } from '../utils/imageCompression';
 import { storageService } from '../services/storageService';
 import { PersonHistoryModal } from './PersonHistoryModal';
+import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
 import { AR } from '../strings/ar';
 
 interface NewHiringScreenProps {
@@ -107,10 +109,18 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccessInfo, setSavedSuccessInfo] = useState<{
+    applicationId: string;
     applicationNumber: string;
     personId: string;
     personName: string;
   } | null>(null);
+
+  const parsedNationalId = useMemo(() => {
+    if (nationalityType !== 'egyptian') return null;
+    const trimmed = nationalIdInput.trim();
+    if (!trimmed) return null;
+    return parseEgyptianNationalId(trimmed);
+  }, [nationalityType, nationalIdInput]);
 
   const nextApplicationNumber = useMemo(
     () => generateNextApplicationNumber(db.applications, registrationDate),
@@ -399,13 +409,14 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         }
       }
 
+      const appId = generateId();
       const appNumber = generateNextApplicationNumber(
         db.applications,
         registrationDate
       );
 
       const newApplication: ApplicationRecord = {
-        id: generateId(),
+        id: appId,
         applicationNumber: appNumber,
         personId,
         registrationDate,
@@ -426,6 +437,30 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         updatedAt: now,
       };
 
+      const appLabel = `${personNameForSuccess} (طلب ${appNumber})`;
+      nextAuditLogs.push(
+        {
+          id: generateId(),
+          entityType: 'application',
+          entityId: appId,
+          entityLabel: appLabel,
+          fieldName: 'تاريخ التقديم',
+          oldValue: AR.common.dash,
+          newValue: registrationDate,
+          changedAt: now,
+        },
+        {
+          id: generateId(),
+          entityType: 'application',
+          entityId: appId,
+          entityLabel: appLabel,
+          fieldName: 'حالة الطلب',
+          oldValue: AR.common.dash,
+          newValue: 'جديد',
+          changedAt: now,
+        }
+      );
+
       const nextDb: PrintexDatabase = {
         ...db,
         people: nextPeople,
@@ -436,6 +471,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       await onCommitDatabase(nextDb);
 
       setSavedSuccessInfo({
+        applicationId: appId,
         applicationNumber: appNumber,
         personId,
         personName: personNameForSuccess,
@@ -455,216 +491,254 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   return (
     <div className="space-y-4 max-w-6xl">
       {savedSuccessInfo && (
-        <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-md flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-sm font-bold text-emerald-950">
-                {AR.hiring.savedBannerTitle}
-              </div>
-              <div className="text-xs text-emerald-900 mt-0.5 flex flex-wrap items-center gap-2">
-                <span>
-                  {AR.hiring.savedApplicantLabel}{' '}
-                  <strong>{savedSuccessInfo.personName}</strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {AR.hiring.savedAppNumberLabel}{' '}
-                  <strong className="font-mono tabular-nums">
-                    {savedSuccessInfo.applicationNumber}
-                  </strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-block px-2 py-0.5 bg-white border border-emerald-300 rounded font-semibold text-emerald-800">
-                  {AR.hiring.savedDefaultStatus}
-                </span>
+        <div className="space-y-4">
+          <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-md flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-bold text-emerald-950">
+                  {AR.hiring.savedBannerTitle}
+                </div>
+                <div className="text-xs text-emerald-900 mt-0.5 flex flex-wrap items-center gap-2">
+                  <span>
+                    {AR.hiring.savedApplicantLabel}{' '}
+                    <strong>{savedSuccessInfo.personName}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {AR.hiring.savedAppNumberLabel}{' '}
+                    <strong className="font-mono tabular-nums">
+                      {savedSuccessInfo.applicationNumber}
+                    </strong>
+                  </span>
+                </div>
               </div>
             </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenPersonProfile(savedSuccessInfo.personId)}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 text-emerald-900 rounded hover:bg-emerald-100/70 transition-colors whitespace-nowrap"
+              >
+                {AR.hiring.openPersonFileButton}
+              </button>
+              <button
+                type="button"
+                onClick={resetWholeForm}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-[#14476B] text-white rounded hover:bg-[#0F3856] transition-colors whitespace-nowrap"
+              >
+                {AR.hiring.registerAnotherButton}
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenPersonProfile(savedSuccessInfo.personId)}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 text-emerald-900 rounded hover:bg-emerald-100/70 transition-colors whitespace-nowrap"
-            >
-              {AR.hiring.openPersonFileButton}
-            </button>
-            <button
-              type="button"
-              onClick={resetWholeForm}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-[#14476B] text-white rounded hover:bg-[#0F3856] transition-colors whitespace-nowrap"
-            >
-              {AR.hiring.registerAnotherButton}
-            </button>
-          </div>
+
+          <ApplicationWorkflowPanel
+            db={db}
+            applicationId={savedSuccessInfo.applicationId}
+            isReadOnly={isReadOnly}
+            onCommitDatabase={onCommitDatabase}
+          />
         </div>
       )}
 
       {/* Identity Verification Card */}
-      <section className="bg-white border border-slate-200 rounded-md p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">
-              {AR.hiring.identitySectionTitle}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {AR.hiring.identitySectionHint}
-            </p>
-          </div>
-          {lookupExecuted && (
-            <button
-              type="button"
-              onClick={resetWholeForm}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{AR.hiring.newSearchButton}</span>
-            </button>
-          )}
-        </div>
-
-        <form onSubmit={handleIdentitySearch} className="space-y-3">
-          <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200">
-            <button
-              type="button"
-              onClick={() => {
-                setNationalityType('egyptian');
-                setErrors({});
-                setLookupExecuted(false);
-                setMatchedPerson(null);
-              }}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                nationalityType === 'egyptian'
-                  ? 'bg-white text-[#14476B] shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {AR.hiring.nationalityEgyptian}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setNationalityType('foreign');
-                setErrors({});
-                setLookupExecuted(false);
-                setMatchedPerson(null);
-              }}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                nationalityType === 'foreign'
-                  ? 'bg-white text-[#14476B] shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {AR.hiring.nationalityForeign}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-            {nationalityType === 'egyptian' ? (
-              <div className="md:col-span-8">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {AR.hiring.nationalIdLabel} <span className="text-red-600">{AR.common.requiredMark}</span>
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={14}
-                  value={nationalIdInput}
-                  onChange={(e) => {
-                    setNationalIdInput(e.target.value);
-                    if (errors.nationalId) setErrors({ ...errors, nationalId: undefined });
-                  }}
-                  placeholder={AR.hiring.nationalIdPlaceholder}
-                  className={`w-full px-3 py-2 text-sm ltr-field font-mono tabular-nums bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
-                    errors.nationalId
-                      ? 'border-red-500 focus:border-red-500'
-                      : 'border-slate-300 focus:border-[#14476B]'
-                  }`}
-                />
-                {errors.nationalId && (
-                  <p className="mt-1 text-xs font-medium text-red-700">
-                    {errors.nationalId}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <>
-                <div className="md:col-span-4">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {AR.hiring.passportNumberLabel} <span className="text-red-600">{AR.common.requiredMark}</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={passportNumberInput}
-                    onChange={(e) => {
-                      setPassportNumberInput(e.target.value);
-                      if (errors.passportNumber) {
-                        setErrors({ ...errors, passportNumber: undefined });
-                      }
-                    }}
-                    placeholder={AR.hiring.passportNumberPlaceholder}
-                    className={`w-full px-3 py-2 text-sm ltr-field font-mono bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
-                      errors.passportNumber
-                        ? 'border-red-500 focus:border-red-500'
-                        : 'border-slate-300 focus:border-[#14476B]'
-                    }`}
-                  />
-                  {errors.passportNumber && (
-                    <p className="mt-1 text-xs font-medium text-red-700">
-                      {errors.passportNumber}
-                    </p>
-                  )}
-                </div>
-
-                <div className="md:col-span-4">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {AR.hiring.passportCountryLabel} <span className="text-red-600">{AR.common.requiredMark}</span>
-                  </label>
-                  <input
-                    type="text"
-                    list="passport-countries"
-                    value={passportCountryInput}
-                    onChange={(e) => {
-                      setPassportCountryInput(e.target.value);
-                      if (errors.passportCountry) {
-                        setErrors({ ...errors, passportCountry: undefined });
-                      }
-                    }}
-                    placeholder={AR.hiring.passportCountryPlaceholder}
-                    className={`w-full px-3 py-2 text-sm bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
-                      errors.passportCountry
-                        ? 'border-red-500 focus:border-red-500'
-                        : 'border-slate-300 focus:border-[#14476B]'
-                    }`}
-                  />
-                  <datalist id="passport-countries">
-                    {AR.hiring.suggestedCountries.map((country) => (
-                      <option key={country} value={country} />
-                    ))}
-                  </datalist>
-                  {errors.passportCountry && (
-                    <p className="mt-1 text-xs font-medium text-red-700">
-                      {errors.passportCountry}
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-
-            <div className="md:col-span-4 md:pt-5">
+      {!savedSuccessInfo && (
+        <section className="bg-white border border-slate-200 rounded-md p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3.5">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                {AR.hiring.identitySectionTitle}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {AR.hiring.identitySectionHint}
+              </p>
+            </div>
+            {lookupExecuted && (
               <button
-                type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded transition-colors whitespace-nowrap"
+                type="button"
+                onClick={resetWholeForm}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded transition-colors"
               >
-                <Search className="w-4 h-4" />
-                <span>{AR.hiring.verifyButton}</span>
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{AR.hiring.newSearchButton}</span>
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleIdentitySearch} className="space-y-3">
+            <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  setNationalityType('egyptian');
+                  setErrors({});
+                  setLookupExecuted(false);
+                  setMatchedPerson(null);
+                }}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  nationalityType === 'egyptian'
+                    ? 'bg-white text-[#14476B] shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {AR.hiring.nationalityEgyptian}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNationalityType('foreign');
+                  setErrors({});
+                  setLookupExecuted(false);
+                  setMatchedPerson(null);
+                }}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  nationalityType === 'foreign'
+                    ? 'bg-white text-[#14476B] shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {AR.hiring.nationalityForeign}
               </button>
             </div>
-          </div>
-        </form>
-      </section>
 
-      {lookupExecuted && (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+              {nationalityType === 'egyptian' ? (
+                <div className="md:col-span-8">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.hiring.nationalIdLabel}{' '}
+                    <span className="text-red-600">{AR.common.requiredMark}</span>
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={14}
+                    value={nationalIdInput}
+                    onChange={(e) => {
+                      setNationalIdInput(e.target.value);
+                      if (errors.nationalId) {
+                        setErrors({ ...errors, nationalId: undefined });
+                      }
+                    }}
+                    placeholder={AR.hiring.nationalIdPlaceholder}
+                    className={`w-full px-3 py-2 text-sm ltr-field font-mono tabular-nums bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
+                      errors.nationalId ||
+                      (nationalIdInput.trim().length === 14 &&
+                        parsedNationalId &&
+                        !parsedNationalId.valid)
+                        ? 'border-red-500 focus:border-red-500'
+                        : 'border-slate-300 focus:border-[#14476B]'
+                    }`}
+                  />
+                  {errors.nationalId ? (
+                    <p className="mt-1 text-xs font-medium text-red-700">
+                      {errors.nationalId}
+                    </p>
+                  ) : parsedNationalId && parsedNationalId.valid ? (
+                    <div className="mt-1.5 px-2.5 py-1 bg-sky-50 border border-sky-200 rounded text-xs text-[#14476B] flex flex-wrap items-center gap-3">
+                      <span className="tabular-nums">
+                        {AR.nationalIdInfo.birthDateLabel}{' '}
+                        <strong>{parsedNationalId.data.birthDate}</strong>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {AR.nationalIdInfo.genderLabel}{' '}
+                        <strong>{parsedNationalId.data.gender}</strong>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {AR.nationalIdInfo.governorateLabel}{' '}
+                        <strong>{parsedNationalId.data.governorateName}</strong>
+                      </span>
+                    </div>
+                  ) : nationalIdInput.trim().length === 14 &&
+                    parsedNationalId &&
+                    !parsedNationalId.valid ? (
+                    <p className="mt-1 text-xs font-medium text-red-700">
+                      {parsedNationalId.error}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.hiring.passportNumberLabel}{' '}
+                      <span className="text-red-600">{AR.common.requiredMark}</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={passportNumberInput}
+                      onChange={(e) => {
+                        setPassportNumberInput(e.target.value);
+                        if (errors.passportNumber) {
+                          setErrors({ ...errors, passportNumber: undefined });
+                        }
+                      }}
+                      placeholder={AR.hiring.passportNumberPlaceholder}
+                      className={`w-full px-3 py-2 text-sm ltr-field font-mono bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
+                        errors.passportNumber
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-slate-300 focus:border-[#14476B]'
+                      }`}
+                    />
+                    {errors.passportNumber && (
+                      <p className="mt-1 text-xs font-medium text-red-700">
+                        {errors.passportNumber}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.hiring.passportCountryLabel}{' '}
+                      <span className="text-red-600">{AR.common.requiredMark}</span>
+                    </label>
+                    <input
+                      type="text"
+                      list="passport-countries"
+                      value={passportCountryInput}
+                      onChange={(e) => {
+                        setPassportCountryInput(e.target.value);
+                        if (errors.passportCountry) {
+                          setErrors({ ...errors, passportCountry: undefined });
+                        }
+                      }}
+                      placeholder={AR.hiring.passportCountryPlaceholder}
+                      className={`w-full px-3 py-2 text-sm bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
+                        errors.passportCountry
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-slate-300 focus:border-[#14476B]'
+                      }`}
+                    />
+                    <datalist id="passport-countries">
+                      {AR.hiring.suggestedCountries.map((country) => (
+                        <option key={country} value={country} />
+                      ))}
+                    </datalist>
+                    {errors.passportCountry && (
+                      <p className="mt-1 text-xs font-medium text-red-700">
+                        {errors.passportCountry}
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+
+              <div className="md:col-span-4 md:pt-5">
+                <button
+                  type="submit"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded transition-colors whitespace-nowrap"
+                >
+                  <Search className="w-4 h-4" />
+                  <span>{AR.hiring.verifyButton}</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {lookupExecuted && !savedSuccessInfo && (
         <form onSubmit={handleSaveApplication} className="space-y-4">
           {matchedPerson ? (
             <div className="space-y-3">

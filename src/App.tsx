@@ -1,12 +1,29 @@
 import { useEffect, useState } from 'react';
-import { UserPlus, Users, HardDrive, AlertTriangle, Lock } from 'lucide-react';
+import {
+  UserPlus,
+  Users,
+  LogOut,
+  FileClock,
+  Settings,
+  HardDrive,
+  AlertTriangle,
+  Lock,
+} from 'lucide-react';
 import { PrintexDatabase, StorageInfo } from './types/hr';
 import { storageService } from './services/storageService';
 import { NewHiringScreen } from './components/NewHiringScreen';
 import { PeopleScreen } from './components/PeopleScreen';
+import { ExitScreen } from './components/ExitScreen';
+import { AuditLogScreen } from './components/AuditLogScreen';
+import { SettingsScreen } from './components/SettingsScreen';
 import { AR } from './strings/ar';
 
-type ActiveScreen = 'new-hiring' | 'people';
+type ActiveScreen =
+  | 'new-hiring'
+  | 'people'
+  | 'exit'
+  | 'audit-log'
+  | 'settings';
 
 export default function App() {
   const [db, setDb] = useState<PrintexDatabase | null>(null);
@@ -81,6 +98,23 @@ export default function App() {
     (a) => !a.archived && (a.status === 'جديد' || a.status === 'معتمد')
   ).length;
 
+  const getHeaderTitle = () => {
+    switch (activeScreen) {
+      case 'new-hiring':
+        return AR.app.headers.newHiring;
+      case 'people':
+        return selectedPersonId
+          ? AR.app.headers.personProfile
+          : AR.app.headers.peopleList;
+      case 'exit':
+        return AR.app.headers.exit;
+      case 'audit-log':
+        return AR.app.headers.auditLog;
+      case 'settings':
+        return AR.app.headers.settings;
+    }
+  };
+
   return (
     <div className="min-h-screen flex bg-[#F1F5F9] text-slate-900">
       {/* Right Sidebar (RTL) */}
@@ -129,6 +163,45 @@ export default function App() {
               <Users className="w-4 h-4 shrink-0" />
               <span>{AR.app.nav.people}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveScreen('exit')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                activeScreen === 'exit'
+                  ? 'bg-[#14476B] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>{AR.app.nav.exit}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveScreen('audit-log')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                activeScreen === 'audit-log'
+                  ? 'bg-[#14476B] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <FileClock className="w-4 h-4 shrink-0" />
+              <span>{AR.app.nav.auditLog}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveScreen('settings')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                activeScreen === 'settings'
+                  ? 'bg-[#14476B] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-4 h-4 shrink-0" />
+              <span>{AR.app.nav.settings}</span>
+            </button>
           </nav>
         </div>
 
@@ -157,11 +230,7 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         <header className="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-base font-bold text-slate-900 whitespace-nowrap shrink-0">
-            {activeScreen === 'new-hiring'
-              ? AR.app.headers.newHiring
-              : selectedPersonId
-                ? AR.app.headers.personProfile
-                : AR.app.headers.peopleList}
+            {getHeaderTitle()}
           </h1>
 
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
@@ -202,14 +271,15 @@ export default function App() {
         )}
 
         <main className="flex-1 p-5 overflow-y-auto">
-          {activeScreen === 'new-hiring' ? (
+          {activeScreen === 'new-hiring' && (
             <NewHiringScreen
               db={db}
               isReadOnly={storageInfo.isReadOnlyMode}
               onCommitDatabase={handleCommitDatabase}
               onOpenPersonProfile={handleOpenPersonProfile}
             />
-          ) : (
+          )}
+          {activeScreen === 'people' && (
             <PeopleScreen
               db={db}
               isReadOnly={storageInfo.isReadOnlyMode}
@@ -217,6 +287,21 @@ export default function App() {
               onSelectPerson={setSelectedPersonId}
               onCommitDatabase={handleCommitDatabase}
               onNavigateToNewHiring={() => setActiveScreen('new-hiring')}
+            />
+          )}
+          {activeScreen === 'exit' && (
+            <ExitScreen
+              db={db}
+              isReadOnly={storageInfo.isReadOnlyMode}
+              onCommitDatabase={handleCommitDatabase}
+            />
+          )}
+          {activeScreen === 'audit-log' && <AuditLogScreen db={db} />}
+          {activeScreen === 'settings' && (
+            <SettingsScreen
+              db={db}
+              isReadOnly={storageInfo.isReadOnlyMode}
+              onCommitDatabase={handleCommitDatabase}
             />
           )}
         </main>

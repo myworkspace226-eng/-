@@ -36,6 +36,7 @@ export function createInitialDatabase(dataFolderPath = 'المستندات/Print
     auditLogs: [],
     settings: {
       initialHeadcount: 500,
+      highestPayrollCode: 0,
       departments: [
         'القص',
         'الخياطة',

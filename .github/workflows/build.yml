@@ -1,0 +1,61 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build web application
+        run: npm run build
+
+      - name: Package Windows NSIS installer
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Publish GitHub Pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $pkg = Get-Content -Raw -Path "package.json" | ConvertFrom-Json
+          $version = $pkg.version
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $tag = "v$version-build$shortSha"
+          $exePath = "release/PRINTEX-Setup-$version.exe"
+
+          if (-not (Test-Path $exePath)) {
+            Write-Error "Installer file not found: $exePath"
+            if (Test-Path "release") {
+              Get-ChildItem -Path "release" -Force | Format-Table Name, Length
+            }
+            exit 1
+          }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exePath --clobber
+          } else {
+            gh release create $tag $exePath `
+              --title $tag `
+              --notes "PRINTEX HR v$version (commit $shortSha)" `
+              --prerelease `
+              --target $env:GITHUB_SHA
+          }

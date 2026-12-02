@@ -2,7 +2,124 @@ import {
   ApplicationRecord,
   NationalityType,
   PersonRecord,
+  PrintexDatabase,
 } from '../types/hr';
+
+const EGYPT_GOVERNORATES: Record<string, string> = {
+  '01': 'القاهرة',
+  '02': 'الإسكندرية',
+  '03': 'بورسعيد',
+  '04': 'السويس',
+  '11': 'دمياط',
+  '12': 'الدقهلية',
+  '13': 'الشرقية',
+  '14': 'القليوبية',
+  '15': 'كفر الشيخ',
+  '16': 'الغربية',
+  '17': 'المنوفية',
+  '18': 'البحيرة',
+  '19': 'الإسماعيلية',
+  '21': 'الجيزة',
+  '22': 'بني سويف',
+  '23': 'الفيوم',
+  '24': 'المنيا',
+  '25': 'أسيوط',
+  '26': 'سوهاج',
+  '27': 'قنا',
+  '28': 'أسوان',
+  '29': 'الأقصر',
+  '31': 'البحر الأحمر',
+  '32': 'الوادي الجديد',
+  '33': 'مطروح',
+  '34': 'شمال سيناء',
+  '35': 'جنوب سيناء',
+  '88': 'خارج الجمهورية',
+};
+
+export interface ParsedEgyptianNationalId {
+  birthDate: string; // YYYY-MM-DD
+  gender: 'ذكر' | 'أنثى';
+  governorateCode: string;
+  governorateName: string;
+}
+
+export function parseEgyptianNationalId(
+  value: string
+): { valid: true; data: ParsedEgyptianNationalId } | { valid: false; error: string } {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'الرقم القومي مطلوب.' };
+  }
+  if (!/^\d{14}$/.test(trimmed)) {
+    return {
+      valid: false,
+      error: 'الرقم القومي يجب أن يتكون من 14 رقمًا إنجليزيًا (0-9) بدون مسافات.',
+    };
+  }
+
+  const centuryDigit = trimmed[0];
+  if (centuryDigit !== '2' && centuryDigit !== '3') {
+    return {
+      valid: false,
+      error: 'الرقم القومي غير صحيح: يجب أن يبدأ بالرقم 2 أو 3 فقط.',
+    };
+  }
+
+  const yearShort = Number.parseInt(trimmed.slice(1, 3), 10);
+  const month = Number.parseInt(trimmed.slice(3, 5), 10);
+  const day = Number.parseInt(trimmed.slice(5, 7), 10);
+  const fullYear = (centuryDigit === '2' ? 1900 : 2000) + yearShort;
+
+  if (month < 1 || month > 12) {
+    return {
+      valid: false,
+      error: 'الرقم القومي غير صحيح: شهر الميلاد داخل الرقم يجب أن يكون بين 01 و 12.',
+    };
+  }
+
+  const maxDayInMonth = new Date(fullYear, month, 0).getDate();
+  if (day < 1 || day > maxDayInMonth) {
+    return {
+      valid: false,
+      error: `الرقم القومي غير صحيح: يوم الميلاد (${String(day).padStart(
+        2,
+        '0'
+      )}/${String(month).padStart(2, '0')}/${fullYear}) غير حقيقي.`,
+    };
+  }
+
+  const birthDate = `${fullYear}-${String(month).padStart(2, '0')}-${String(
+    day
+  ).padStart(2, '0')}`;
+  if (birthDate > getTodayISO()) {
+    return {
+      valid: false,
+      error: 'الرقم القومي غير صحيح: تاريخ الميلاد المستخرج يقع في المستقبل.',
+    };
+  }
+
+  const govCode = trimmed.slice(7, 9);
+  const governorateName = EGYPT_GOVERNORATES[govCode];
+  if (!governorateName) {
+    return {
+      valid: false,
+      error: `الرقم القومي غير صحيح: كود المحافظة (${govCode}) غير معروف.`,
+    };
+  }
+
+  const genderDigit = Number.parseInt(trimmed[12], 10);
+  const gender: 'ذكر' | 'أنثى' = genderDigit % 2 === 1 ? 'ذكر' : 'أنثى';
+
+  return {
+    valid: true,
+    data: {
+      birthDate,
+      gender,
+      governorateCode: govCode,
+      governorateName,
+    },
+  };
+}
 
 export function generateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -20,17 +137,8 @@ export function getTodayISO(): string {
 }
 
 export function validateNationalId(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return 'الرقم القومي مطلوب.';
-  }
-  if (!/^\d{14}$/.test(trimmed)) {
-    return 'الرقم القومي يجب أن يتكون من 14 رقمًا إنجليزيًا صحيحًا (0-9) بدون مسافات.';
-  }
-  if (!trimmed.startsWith('2') && !trimmed.startsWith('3')) {
-    return 'الرقم القومي المصري يجب أن يبدأ بـ 2 أو 3.';
-  }
-  return null;
+  const result = parseEgyptianNationalId(value);
+  return result.valid ? null : result.error;
 }
 
 export function validatePassport(
@@ -67,7 +175,10 @@ export function findPersonByIdentity(
   if (query.nationalityType === 'egyptian') {
     const cleanId = (query.nationalId || '').trim();
     return people.find(
-      (p) => p.nationalityType === 'egyptian' && (p.nationalId || '').trim() === cleanId
+      (p) =>
+        !p.isQuickExitRecord &&
+        p.nationalityType === 'egyptian' &&
+        (p.nationalId || '').trim() === cleanId
     );
   }
   const targetKey = normalizePassportKey(
@@ -76,6 +187,7 @@ export function findPersonByIdentity(
   );
   return people.find(
     (p) =>
+      !p.isQuickExitRecord &&
       p.nationalityType === 'foreign' &&
       normalizePassportKey(p.passportNumber || '', p.passportCountry || '') === targetKey
   );
@@ -115,7 +227,23 @@ export function generateNextApplicationNumber(
   return `${yearPart}-${String(maxSeq + 1).padStart(4, '0')}`;
 }
 
+export function suggestNextEmployeeCode(db: PrintexDatabase): number {
+  let maxDbCode = 0;
+  for (const period of db.employmentPeriods) {
+    if (Number.isFinite(period.employeeCode) && period.employeeCode > maxDbCode) {
+      maxDbCode = period.employeeCode;
+    }
+  }
+  const payrollHighest = Number.isFinite(db.settings.highestPayrollCode)
+    ? db.settings.highestPayrollCode
+    : 0;
+  return Math.max(maxDbCode, payrollHighest) + 1;
+}
+
 export function formatIdentityDisplay(person: PersonRecord): string {
+  if (person.isQuickExitRecord && !person.nationalId && !person.passportNumber) {
+    return 'خروج سريع (دون ملف مسبق)';
+  }
   if (person.nationalityType === 'egyptian') {
     return person.nationalId || '—';
   }

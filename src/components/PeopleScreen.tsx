@@ -13,6 +13,8 @@ import {
   UserPlus,
   X,
   LogOut,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   ApplicationRecord,
@@ -25,11 +27,14 @@ import {
   formatIdentityDisplay,
   generateId,
   getTodayISO,
+  parseEgyptianNationalId,
   validateNationalId,
   validatePassport,
   validatePhone,
 } from '../utils/validation';
 import { storageService } from '../services/storageService';
+import { endPeriod } from '../services/hrOperations';
+import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
 import { AR } from '../strings/ar';
 
 interface PeopleScreenProps {
@@ -115,6 +120,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   const [expandedChecklistAppId, setExpandedChecklistAppId] = useState<string | null>(
     null
   );
+  const [activeWorkflowAppId, setActiveWorkflowAppId] = useState<string | null>(null);
 
   const periodsByPerson = useMemo(() => {
     const map = new Map<string, EmploymentPeriodRecord[]>();
@@ -205,6 +211,24 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     );
   }, [selectedPerson, appsByPerson]);
 
+  const selectedPersonNationalIdMeta = useMemo(() => {
+    if (
+      !selectedPerson ||
+      selectedPerson.nationalityType !== 'egyptian' ||
+      !selectedPerson.nationalId
+    ) {
+      return null;
+    }
+    const parsed = parseEgyptianNationalId(selectedPerson.nationalId);
+    return parsed.valid ? parsed.data : null;
+  }, [selectedPerson]);
+
+  const editNationalIdParsed = useMemo(() => {
+    if (!editingPerson || editingPerson.nationalityType !== 'egyptian') return null;
+    if (!editForm.nationalId.trim()) return null;
+    return parseEgyptianNationalId(editForm.nationalId);
+  }, [editingPerson, editForm.nationalId]);
+
   const openEditPersonModal = (person: PersonRecord) => {
     setEditingPerson(person);
     setEditForm({
@@ -228,27 +252,31 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
 
     const errs: Record<string, string> = {};
     if (!editForm.fullNameAr.trim()) errs.fullNameAr = AR.hiring.errors.fullNameArRequired;
-    const phoneErr = validatePhone(editForm.phone);
-    if (phoneErr) errs.phone = phoneErr;
-    if (!editForm.address.trim()) errs.address = AR.hiring.errors.addressRequired;
 
-    if (editingPerson.nationalityType === 'egyptian') {
-      const idErr = validateNationalId(editForm.nationalId);
-      if (idErr) errs.nationalId = idErr;
-      const duplicate = db.people.find(
-        (p) =>
-          p.id !== editingPerson.id &&
-          p.nationalityType === 'egyptian' &&
-          p.nationalId === editForm.nationalId.trim()
-      );
-      if (duplicate) errs.nationalId = AR.people.profile.editModal.duplicateNationalId;
-    } else {
-      const passErr = validatePassport(
-        editForm.passportNumber,
-        editForm.passportCountry
-      );
-      if (passErr.passportNumber) errs.passportNumber = passErr.passportNumber;
-      if (passErr.passportCountry) errs.passportCountry = passErr.passportCountry;
+    if (!editingPerson.isQuickExitRecord) {
+      const phoneErr = validatePhone(editForm.phone);
+      if (phoneErr) errs.phone = phoneErr;
+      if (!editForm.address.trim()) errs.address = AR.hiring.errors.addressRequired;
+
+      if (editingPerson.nationalityType === 'egyptian') {
+        const idErr = validateNationalId(editForm.nationalId);
+        if (idErr) errs.nationalId = idErr;
+        const duplicate = db.people.find(
+          (p) =>
+            p.id !== editingPerson.id &&
+            !p.isQuickExitRecord &&
+            p.nationalityType === 'egyptian' &&
+            p.nationalId === editForm.nationalId.trim()
+        );
+        if (duplicate) errs.nationalId = AR.people.profile.editModal.duplicateNationalId;
+      } else {
+        const passErr = validatePassport(
+          editForm.passportNumber,
+          editForm.passportCountry
+        );
+        if (passErr.passportNumber) errs.passportNumber = passErr.passportNumber;
+        if (passErr.passportCountry) errs.passportCountry = passErr.passportCountry;
+      }
     }
 
     if (Object.keys(errs).length > 0) {
@@ -289,13 +317,13 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         editingPerson.fullNameEn,
         editForm.fullNameEn
       );
-      if (editingPerson.nationalityType === 'egyptian') {
+      if (editingPerson.nationalityType === 'egyptian' && !editingPerson.isQuickExitRecord) {
         track(
           AR.people.profile.editModal.auditFieldNationalId,
           editingPerson.nationalId,
           editForm.nationalId
         );
-      } else {
+      } else if (editingPerson.nationalityType === 'foreign') {
         track(
           AR.people.profile.editModal.auditFieldPassport,
           `${editingPerson.passportNumber || ''} (${editingPerson.passportCountry || ''})`,
@@ -310,9 +338,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
               fullNameAr: editForm.fullNameAr.trim(),
               fullNameEn: editForm.fullNameEn.trim(),
               nationalId:
-                p.nationalityType === 'egyptian'
+                p.nationalityType === 'egyptian' && !p.isQuickExitRecord
                   ? editForm.nationalId.trim()
-                  : undefined,
+                  : p.nationalId,
               passportNumber:
                 p.nationalityType === 'foreign'
                   ? editForm.passportNumber.trim()
@@ -393,83 +421,26 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     e.preventDefault();
     if (!endServicePeriod || !selectedPerson || isReadOnly) return;
 
-    if (!exitDate) {
-      setEndServiceError(AR.people.profile.endServiceModal.exitDateRequired);
-      return;
-    }
-    if (exitDate < endServicePeriod.actualStartDate) {
+    try {
+      const nextDb = endPeriod(db, {
+        periodId: endServicePeriod.id,
+        exitDate,
+        exitReason,
+        exitNote,
+        banOnExit,
+        banReason: banOnExitReason,
+      });
+      await onCommitDatabase(nextDb);
+      setEndServicePeriod(null);
+      setExitNote('');
+      setBanOnExit(false);
+      setBanOnExitReason('');
+      setEndServiceError('');
+    } catch (err) {
       setEndServiceError(
-        `${AR.people.profile.endServiceModal.exitBeforeStartPrefix} (${endServicePeriod.actualStartDate}).`
+        err instanceof Error ? err.message : 'تعذر تسجيل إنهاء الخدمة.'
       );
-      return;
     }
-    if (banOnExit && !banOnExitReason.trim()) {
-      setEndServiceError(AR.people.profile.endServiceModal.banReasonRequired);
-      return;
-    }
-
-    const now = new Date().toISOString();
-    const nextPeriods = db.employmentPeriods.map((period) =>
-      period.id === endServicePeriod.id
-        ? {
-            ...period,
-            endDate: exitDate,
-            exitReason,
-            exitNote: exitNote.trim(),
-            status: 'منتهي' as const,
-            updatedAt: now,
-          }
-        : period
-    );
-
-    const nextPeople = banOnExit
-      ? db.people.map((p) =>
-          p.id === selectedPerson.id
-            ? {
-                ...p,
-                isBannedFromRehire: true,
-                banReason: banOnExitReason.trim(),
-                updatedAt: now,
-              }
-            : p
-        )
-      : db.people;
-
-    const newLogs: AuditLogRecord[] = [
-      {
-        id: generateId(),
-        entityType: 'period',
-        entityId: endServicePeriod.id,
-        entityLabel: `${selectedPerson.fullNameAr} (${AR.people.profile.periodsColCode} ${endServicePeriod.employeeCode})`,
-        fieldName: AR.people.profile.endServiceModal.auditExitDate,
-        oldValue: AR.common.dash,
-        newValue: exitDate,
-        changedAt: now,
-      },
-      {
-        id: generateId(),
-        entityType: 'period',
-        entityId: endServicePeriod.id,
-        entityLabel: `${selectedPerson.fullNameAr} (${AR.people.profile.periodsColCode} ${endServicePeriod.employeeCode})`,
-        fieldName: AR.people.profile.endServiceModal.auditExitReason,
-        oldValue: AR.common.dash,
-        newValue: exitReason,
-        changedAt: now,
-      },
-    ];
-
-    await onCommitDatabase({
-      ...db,
-      people: nextPeople,
-      employmentPeriods: nextPeriods,
-      auditLogs: [...db.auditLogs, ...newLogs],
-    });
-
-    setEndServicePeriod(null);
-    setExitNote('');
-    setBanOnExit(false);
-    setBanOnExitReason('');
-    setEndServiceError('');
   };
 
   const handleViewAttachment = async (relativePath: string, fileName: string) => {
@@ -488,7 +459,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <button
             type="button"
-            onClick={() => onSelectPerson(null)}
+            onClick={() => {
+              setActiveWorkflowAppId(null);
+              onSelectPerson(null);
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 transition-colors"
           >
             <ArrowRight className="w-3.5 h-3.5" />
@@ -570,16 +544,29 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         <section className="bg-white border border-slate-200 rounded-md p-4">
           <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
             <div>
-              <h2 className="text-base font-bold text-slate-900">
-                {selectedPerson.fullNameAr}
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900">
+                  {selectedPerson.fullNameAr}
+                </h2>
+                {selectedPerson.isQuickExitRecord && (
+                  <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                    {AR.people.table.quickExitBadge}
+                  </span>
+                )}
+              </div>
               {selectedPerson.fullNameEn && (
                 <div className="text-xs text-slate-600 ltr-field mt-0.5 text-right">
                   {selectedPerson.fullNameEn}
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              {selectedPersonNationalIdMeta && (
+                <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-700 tabular-nums">
+                  {selectedPersonNationalIdMeta.gender} · ميلاد{' '}
+                  {selectedPersonNationalIdMeta.birthDate}
+                </span>
+              )}
               <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded font-medium text-slate-700">
                 {selectedPerson.nationalityType === 'egyptian'
                   ? AR.people.profile.nationalityEgyptian
@@ -664,7 +651,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       <td className="px-3 py-2">{period.department || AR.common.dash}</td>
                       <td className="px-3 py-2">{period.jobTitle || AR.common.dash}</td>
                       <td className="px-3 py-2 tabular-nums">
-                        {period.actualStartDate}
+                        {period.startDateUnknown
+                          ? AR.people.profile.startDateUnknownTag
+                          : period.actualStartDate}
                       </td>
                       <td className="px-3 py-2 tabular-nums">
                         {period.endDate || AR.common.dash}
@@ -744,9 +733,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   (d) => d.status === 'موجود'
                 ).length;
                 const isExpanded = expandedChecklistAppId === app.id;
+                const isWorkflowOpen = activeWorkflowAppId === app.id;
 
                 return (
-                  <div key={app.id} className="p-3 space-y-2">
+                  <div key={app.id} className="p-3 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2.5 text-xs">
                         <span className="font-mono tabular-nums font-bold text-[#14476B]">
@@ -766,17 +756,39 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedChecklistAppId(isExpanded ? null : app.id)
-                        }
-                        className="text-xs font-semibold text-[#14476B] hover:underline"
-                      >
-                        {isExpanded
-                          ? AR.people.profile.toggleDocsHide
-                          : `${AR.people.profile.toggleDocsShowPrefix} (${presentCount}/${app.documentsChecklist.length}) · ${AR.people.profile.toggleAttachmentsPrefix} (${app.attachments.length})`}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {app.status !== 'باشر' && !isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActiveWorkflowAppId(isWorkflowOpen ? null : app.id)
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded transition-colors"
+                          >
+                            <span>
+                              {isWorkflowOpen
+                                ? AR.people.profile.hideWorkflowButton
+                                : AR.people.profile.continueAppButton}
+                            </span>
+                            {isWorkflowOpen ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedChecklistAppId(isExpanded ? null : app.id)
+                          }
+                          className="text-xs font-semibold text-[#14476B] hover:underline"
+                        >
+                          {isExpanded
+                            ? AR.people.profile.toggleDocsHide
+                            : `${AR.people.profile.toggleDocsShowPrefix} (${presentCount}/${app.documentsChecklist.length}) · ${AR.people.profile.toggleAttachmentsPrefix} (${app.attachments.length})`}
+                        </button>
+                      </div>
                     </div>
 
                     {(app.department || app.jobTitle || app.approvalDate) && (
@@ -805,6 +817,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       </div>
                     )}
 
+                    {app.rejectionOrNoShowReason && (
+                      <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                        السبب: {app.rejectionOrNoShowReason}
+                      </div>
+                    )}
+
                     {app.rehireExceptionNote && (
                       <div className="text-xs text-red-800 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
                         {AR.people.profile.exceptionNotePrefix} {app.rehireExceptionNote}
@@ -814,6 +832,17 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                     {app.applicantNotes && (
                       <div className="text-xs text-slate-600">
                         {AR.people.profile.applicantNotesPrefix} {app.applicantNotes}
+                      </div>
+                    )}
+
+                    {isWorkflowOpen && (
+                      <div className="pt-2 border-t border-slate-200 bg-slate-50/70 p-3 rounded">
+                        <ApplicationWorkflowPanel
+                          db={db}
+                          applicationId={app.id}
+                          isReadOnly={isReadOnly}
+                          onCommitDatabase={onCommitDatabase}
+                        />
                       </div>
                     )}
 
@@ -914,66 +943,76 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                     />
                   </div>
 
-                  {editingPerson.nationalityType === 'egyptian' ? (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {AR.people.profile.editModal.nationalId}
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={14}
-                        value={editForm.nationalId}
-                        onChange={(e) =>
-                          setEditForm({ ...editForm, nationalId: e.target.value })
-                        }
-                        className="w-full px-3 py-1.5 text-sm ltr-field font-mono tabular-nums border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
-                      />
-                      {editErrors.nationalId && (
-                        <p className="mt-1 text-xs text-red-700">
-                          {editErrors.nationalId}
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <>
+                  {!editingPerson.isQuickExitRecord &&
+                    (editingPerson.nationalityType === 'egyptian' ? (
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          {AR.people.profile.editModal.passportNumber}
+                          {AR.people.profile.editModal.nationalId}
                         </label>
                         <input
                           type="text"
-                          value={editForm.passportNumber}
+                          maxLength={14}
+                          value={editForm.nationalId}
                           onChange={(e) =>
-                            setEditForm({ ...editForm, passportNumber: e.target.value })
+                            setEditForm({ ...editForm, nationalId: e.target.value })
                           }
-                          className="w-full px-3 py-1.5 text-sm ltr-field font-mono border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                          className="w-full px-3 py-1.5 text-sm ltr-field font-mono tabular-nums border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                         />
-                        {editErrors.passportNumber && (
+                        {editErrors.nationalId ? (
                           <p className="mt-1 text-xs text-red-700">
-                            {editErrors.passportNumber}
+                            {editErrors.nationalId}
                           </p>
-                        )}
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          {AR.people.profile.editModal.passportCountry}
-                        </label>
-                        <input
-                          type="text"
-                          value={editForm.passportCountry}
-                          onChange={(e) =>
-                            setEditForm({ ...editForm, passportCountry: e.target.value })
-                          }
-                          className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
-                        />
-                        {editErrors.passportCountry && (
-                          <p className="mt-1 text-xs text-red-700">
-                            {editErrors.passportCountry}
+                        ) : editNationalIdParsed && editNationalIdParsed.valid ? (
+                          <p className="mt-1 text-[11px] text-[#14476B] tabular-nums">
+                            {editNationalIdParsed.data.birthDate} ·{' '}
+                            {editNationalIdParsed.data.gender} ·{' '}
+                            {editNationalIdParsed.data.governorateName}
                           </p>
-                        )}
+                        ) : null}
                       </div>
-                    </>
-                  )}
+                    ) : (
+                      <>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            {AR.people.profile.editModal.passportNumber}
+                          </label>
+                          <input
+                            type="text"
+                            value={editForm.passportNumber}
+                            onChange={(e) =>
+                              setEditForm({ ...editForm, passportNumber: e.target.value })
+                            }
+                            className="w-full px-3 py-1.5 text-sm ltr-field font-mono border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                          />
+                          {editErrors.passportNumber && (
+                            <p className="mt-1 text-xs text-red-700">
+                              {editErrors.passportNumber}
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            {AR.people.profile.editModal.passportCountry}
+                          </label>
+                          <input
+                            type="text"
+                            value={editForm.passportCountry}
+                            onChange={(e) =>
+                              setEditForm({
+                                ...editForm,
+                                passportCountry: e.target.value,
+                              })
+                            }
+                            className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                          />
+                          {editErrors.passportCountry && (
+                            <p className="mt-1 text-xs text-red-700">
+                              {editErrors.passportCountry}
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    ))}
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1147,7 +1186,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
           </div>
         )}
 
-        {/* End Service Modal */}
+        {/* End Service Modal (uses shared endPeriod) */}
         {endServicePeriod && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
             <div className="w-full max-w-lg bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
@@ -1226,7 +1265,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       type="text"
                       value={banOnExitReason}
                       onChange={(e) => setBanOnExitReason(e.target.value)}
-                      placeholder={AR.people.profile.endServiceModal.banOnExitReasonPlaceholder}
+                      placeholder={
+                        AR.people.profile.endServiceModal.banOnExitReasonPlaceholder
+                      }
                       className="w-full px-3 py-1.5 text-sm border border-red-300 rounded focus:outline-none"
                     />
                   )}
@@ -1417,7 +1458,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                         <span className="ltr-field">{formatIdentityDisplay(person)}</span>
                       </td>
                       <td className="px-3.5 py-2 tabular-nums text-slate-700">
-                        <span className="ltr-field">{person.phone}</span>
+                        <span className="ltr-field">{person.phone || AR.common.dash}</span>
                       </td>
                       <td className="px-3.5 py-2 font-mono tabular-nums">
                         {activePeriod ? (
@@ -1446,6 +1487,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           {activePeriod ? (
                             <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
                               {AR.people.table.statusActive}
+                            </span>
+                          ) : person.isQuickExitRecord ? (
+                            <span className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                              {AR.people.table.quickExitBadge}
                             </span>
                           ) : latestApp ? (
                             <span
