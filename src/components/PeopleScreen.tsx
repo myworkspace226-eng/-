@@ -1,0 +1,1485 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Search,
+  ArrowRight,
+  ShieldAlert,
+  ShieldCheck,
+  Archive,
+  ArchiveRestore,
+  Edit3,
+  Briefcase,
+  FileText,
+  Image as ImageIcon,
+  UserPlus,
+  X,
+  LogOut,
+} from 'lucide-react';
+import {
+  ApplicationRecord,
+  AuditLogRecord,
+  EmploymentPeriodRecord,
+  PersonRecord,
+  PrintexDatabase,
+} from '../types/hr';
+import {
+  formatIdentityDisplay,
+  generateId,
+  getTodayISO,
+  validateNationalId,
+  validatePassport,
+  validatePhone,
+} from '../utils/validation';
+import { storageService } from '../services/storageService';
+import { AR } from '../strings/ar';
+
+interface PeopleScreenProps {
+  db: PrintexDatabase;
+  isReadOnly: boolean;
+  selectedPersonId: string | null;
+  onSelectPerson: (personId: string | null) => void;
+  onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
+  onNavigateToNewHiring: () => void;
+}
+
+type PeopleFilter =
+  | 'all'
+  | 'active'
+  | 'new_apps'
+  | 'approved_apps'
+  | 'returning'
+  | 'banned'
+  | 'archived';
+
+function getAppBadgeClass(status: ApplicationRecord['status']): string {
+  switch (status) {
+    case 'باشر':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    case 'معتمد':
+      return 'bg-sky-50 text-[#14476B] border-sky-200';
+    case 'مرفوض':
+      return 'bg-red-50 text-red-800 border-red-200';
+    case 'لم يحضر':
+      return 'bg-amber-50 text-amber-800 border-amber-200';
+    default:
+      return 'bg-slate-100 text-slate-800 border-slate-200';
+  }
+}
+
+export const PeopleScreen: React.FC<PeopleScreenProps> = ({
+  db,
+  isReadOnly,
+  selectedPersonId,
+  onSelectPerson,
+  onCommitDatabase,
+  onNavigateToNewHiring,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState<PeopleFilter>('all');
+
+  const [editingPerson, setEditingPerson] = useState<PersonRecord | null>(null);
+  const [editForm, setEditForm] = useState({
+    fullNameAr: '',
+    fullNameEn: '',
+    nationalId: '',
+    passportNumber: '',
+    passportCountry: '',
+    phone: '',
+    address: '',
+    station: '',
+    previousJob: '',
+    notes: '',
+  });
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  const [banModalPerson, setBanModalPerson] = useState<PersonRecord | null>(null);
+  const [banReasonInput, setBanReasonInput] = useState('');
+  const [banError, setBanError] = useState('');
+
+  const [endServicePeriod, setEndServicePeriod] = useState<EmploymentPeriodRecord | null>(
+    null
+  );
+  const [exitDate, setExitDate] = useState(getTodayISO());
+  const [exitReason, setExitReason] = useState(db.settings.exitReasons[0] || 'استقالة');
+  const [exitNote, setExitNote] = useState('');
+  const [banOnExit, setBanOnExit] = useState(false);
+  const [banOnExitReason, setBanOnExitReason] = useState('');
+  const [endServiceError, setEndServiceError] = useState('');
+
+  const [previewImage, setPreviewImage] = useState<{
+    fileName: string;
+    dataUrl: string;
+  } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const [expandedChecklistAppId, setExpandedChecklistAppId] = useState<string | null>(
+    null
+  );
+
+  const periodsByPerson = useMemo(() => {
+    const map = new Map<string, EmploymentPeriodRecord[]>();
+    for (const period of db.employmentPeriods) {
+      if (period.archived) continue;
+      const list = map.get(period.personId) || [];
+      list.push(period);
+      map.set(period.personId, list);
+    }
+    return map;
+  }, [db.employmentPeriods]);
+
+  const appsByPerson = useMemo(() => {
+    const map = new Map<string, ApplicationRecord[]>();
+    for (const app of db.applications) {
+      if (app.archived) continue;
+      const list = map.get(app.personId) || [];
+      list.push(app);
+      map.set(app.personId, list);
+    }
+    return map;
+  }, [db.applications]);
+
+  const filteredPeople = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return db.people
+      .filter((person) => {
+        const isArchived = Boolean(person.archived);
+        if (filter === 'archived') {
+          if (!isArchived) return false;
+        } else if (isArchived) {
+          return false;
+        }
+
+        const personPeriods = periodsByPerson.get(person.id) || [];
+        const personApps = appsByPerson.get(person.id) || [];
+        const hasActivePeriod = personPeriods.some((p) => p.status === 'نشط');
+
+        if (filter === 'active' && !hasActivePeriod) return false;
+        if (filter === 'new_apps' && !personApps.some((a) => a.status === 'جديد')) {
+          return false;
+        }
+        if (
+          filter === 'approved_apps' &&
+          !personApps.some((a) => a.status === 'معتمد')
+        ) {
+          return false;
+        }
+        if (filter === 'returning' && personPeriods.length < 2) return false;
+        if (filter === 'banned' && !person.isBannedFromRehire) return false;
+
+        if (!q) return true;
+
+        if (person.fullNameAr.toLowerCase().includes(q)) return true;
+        if (person.fullNameEn.toLowerCase().includes(q)) return true;
+        if ((person.nationalId || '').toLowerCase().includes(q)) return true;
+        if ((person.passportNumber || '').toLowerCase().includes(q)) return true;
+        if ((person.passportCountry || '').toLowerCase().includes(q)) return true;
+        if (person.phone.toLowerCase().includes(q)) return true;
+
+        const codeMatch = personPeriods.some(
+          (p) => String(p.employeeCode) === q || String(p.employeeCode).includes(q)
+        );
+        if (codeMatch) return true;
+
+        return false;
+      })
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+  }, [db.people, periodsByPerson, appsByPerson, filter, searchQuery]);
+
+  const selectedPerson = useMemo(
+    () => db.people.find((p) => p.id === selectedPersonId) || null,
+    [db.people, selectedPersonId]
+  );
+
+  const selectedPersonPeriods = useMemo(() => {
+    if (!selectedPerson) return [];
+    return [...(periodsByPerson.get(selectedPerson.id) || [])].sort((a, b) =>
+      (b.actualStartDate || '').localeCompare(a.actualStartDate || '')
+    );
+  }, [selectedPerson, periodsByPerson]);
+
+  const selectedPersonApps = useMemo(() => {
+    if (!selectedPerson) return [];
+    return [...(appsByPerson.get(selectedPerson.id) || [])].sort((a, b) =>
+      (b.registrationDate || '').localeCompare(a.registrationDate || '')
+    );
+  }, [selectedPerson, appsByPerson]);
+
+  const openEditPersonModal = (person: PersonRecord) => {
+    setEditingPerson(person);
+    setEditForm({
+      fullNameAr: person.fullNameAr,
+      fullNameEn: person.fullNameEn,
+      nationalId: person.nationalId || '',
+      passportNumber: person.passportNumber || '',
+      passportCountry: person.passportCountry || '',
+      phone: person.phone,
+      address: person.address,
+      station: person.station,
+      previousJob: person.previousJob,
+      notes: person.notes,
+    });
+    setEditErrors({});
+  };
+
+  const handleSavePersonEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPerson || isReadOnly) return;
+
+    const errs: Record<string, string> = {};
+    if (!editForm.fullNameAr.trim()) errs.fullNameAr = AR.hiring.errors.fullNameArRequired;
+    const phoneErr = validatePhone(editForm.phone);
+    if (phoneErr) errs.phone = phoneErr;
+    if (!editForm.address.trim()) errs.address = AR.hiring.errors.addressRequired;
+
+    if (editingPerson.nationalityType === 'egyptian') {
+      const idErr = validateNationalId(editForm.nationalId);
+      if (idErr) errs.nationalId = idErr;
+      const duplicate = db.people.find(
+        (p) =>
+          p.id !== editingPerson.id &&
+          p.nationalityType === 'egyptian' &&
+          p.nationalId === editForm.nationalId.trim()
+      );
+      if (duplicate) errs.nationalId = AR.people.profile.editModal.duplicateNationalId;
+    } else {
+      const passErr = validatePassport(
+        editForm.passportNumber,
+        editForm.passportCountry
+      );
+      if (passErr.passportNumber) errs.passportNumber = passErr.passportNumber;
+      if (passErr.passportCountry) errs.passportCountry = passErr.passportCountry;
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setEditErrors(errs);
+      return;
+    }
+
+    setIsSavingEdit(true);
+    try {
+      const now = new Date().toISOString();
+      const newLogs: AuditLogRecord[] = [];
+      const entityLabel = editForm.fullNameAr.trim();
+
+      const track = (fieldName: string, oldVal?: string, newVal?: string) => {
+        const o = (oldVal || '').trim() || AR.common.dash;
+        const n = (newVal || '').trim() || AR.common.dash;
+        if (o !== n) {
+          newLogs.push({
+            id: generateId(),
+            entityType: 'person',
+            entityId: editingPerson.id,
+            entityLabel,
+            fieldName,
+            oldValue: o,
+            newValue: n,
+            changedAt: now,
+          });
+        }
+      };
+
+      track(
+        AR.people.profile.editModal.auditFieldNameAr,
+        editingPerson.fullNameAr,
+        editForm.fullNameAr
+      );
+      track(
+        AR.people.profile.editModal.auditFieldNameEn,
+        editingPerson.fullNameEn,
+        editForm.fullNameEn
+      );
+      if (editingPerson.nationalityType === 'egyptian') {
+        track(
+          AR.people.profile.editModal.auditFieldNationalId,
+          editingPerson.nationalId,
+          editForm.nationalId
+        );
+      } else {
+        track(
+          AR.people.profile.editModal.auditFieldPassport,
+          `${editingPerson.passportNumber || ''} (${editingPerson.passportCountry || ''})`,
+          `${editForm.passportNumber.trim()} (${editForm.passportCountry.trim()})`
+        );
+      }
+
+      const nextPeople = db.people.map((p) =>
+        p.id === editingPerson.id
+          ? {
+              ...p,
+              fullNameAr: editForm.fullNameAr.trim(),
+              fullNameEn: editForm.fullNameEn.trim(),
+              nationalId:
+                p.nationalityType === 'egyptian'
+                  ? editForm.nationalId.trim()
+                  : undefined,
+              passportNumber:
+                p.nationalityType === 'foreign'
+                  ? editForm.passportNumber.trim()
+                  : undefined,
+              passportCountry:
+                p.nationalityType === 'foreign'
+                  ? editForm.passportCountry.trim()
+                  : undefined,
+              phone: editForm.phone.trim(),
+              address: editForm.address.trim(),
+              station: editForm.station.trim(),
+              previousJob: editForm.previousJob.trim(),
+              notes: editForm.notes.trim(),
+              updatedAt: now,
+            }
+          : p
+      );
+
+      await onCommitDatabase({
+        ...db,
+        people: nextPeople,
+        auditLogs: [...db.auditLogs, ...newLogs],
+      });
+      setEditingPerson(null);
+    } catch (err) {
+      setEditErrors({
+        general:
+          err instanceof Error ? err.message : AR.people.profile.editModal.saveError,
+      });
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleToggleBanConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!banModalPerson || isReadOnly) return;
+
+    const turningOnBan = !banModalPerson.isBannedFromRehire;
+    if (turningOnBan && !banReasonInput.trim()) {
+      setBanError(AR.people.profile.banModal.reasonRequired);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextPeople = db.people.map((p) =>
+      p.id === banModalPerson.id
+        ? {
+            ...p,
+            isBannedFromRehire: turningOnBan,
+            banReason: turningOnBan ? banReasonInput.trim() : undefined,
+            updatedAt: now,
+          }
+        : p
+    );
+
+    await onCommitDatabase({
+      ...db,
+      people: nextPeople,
+    });
+    setBanModalPerson(null);
+    setBanReasonInput('');
+    setBanError('');
+  };
+
+  const handleToggleArchivePerson = async (person: PersonRecord) => {
+    if (isReadOnly) return;
+    const now = new Date().toISOString();
+    const nextPeople = db.people.map((p) =>
+      p.id === person.id
+        ? { ...p, archived: !p.archived, updatedAt: now }
+        : p
+    );
+    await onCommitDatabase({ ...db, people: nextPeople });
+  };
+
+  const handleEndServiceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!endServicePeriod || !selectedPerson || isReadOnly) return;
+
+    if (!exitDate) {
+      setEndServiceError(AR.people.profile.endServiceModal.exitDateRequired);
+      return;
+    }
+    if (exitDate < endServicePeriod.actualStartDate) {
+      setEndServiceError(
+        `${AR.people.profile.endServiceModal.exitBeforeStartPrefix} (${endServicePeriod.actualStartDate}).`
+      );
+      return;
+    }
+    if (banOnExit && !banOnExitReason.trim()) {
+      setEndServiceError(AR.people.profile.endServiceModal.banReasonRequired);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextPeriods = db.employmentPeriods.map((period) =>
+      period.id === endServicePeriod.id
+        ? {
+            ...period,
+            endDate: exitDate,
+            exitReason,
+            exitNote: exitNote.trim(),
+            status: 'منتهي' as const,
+            updatedAt: now,
+          }
+        : period
+    );
+
+    const nextPeople = banOnExit
+      ? db.people.map((p) =>
+          p.id === selectedPerson.id
+            ? {
+                ...p,
+                isBannedFromRehire: true,
+                banReason: banOnExitReason.trim(),
+                updatedAt: now,
+              }
+            : p
+        )
+      : db.people;
+
+    const newLogs: AuditLogRecord[] = [
+      {
+        id: generateId(),
+        entityType: 'period',
+        entityId: endServicePeriod.id,
+        entityLabel: `${selectedPerson.fullNameAr} (${AR.people.profile.periodsColCode} ${endServicePeriod.employeeCode})`,
+        fieldName: AR.people.profile.endServiceModal.auditExitDate,
+        oldValue: AR.common.dash,
+        newValue: exitDate,
+        changedAt: now,
+      },
+      {
+        id: generateId(),
+        entityType: 'period',
+        entityId: endServicePeriod.id,
+        entityLabel: `${selectedPerson.fullNameAr} (${AR.people.profile.periodsColCode} ${endServicePeriod.employeeCode})`,
+        fieldName: AR.people.profile.endServiceModal.auditExitReason,
+        oldValue: AR.common.dash,
+        newValue: exitReason,
+        changedAt: now,
+      },
+    ];
+
+    await onCommitDatabase({
+      ...db,
+      people: nextPeople,
+      employmentPeriods: nextPeriods,
+      auditLogs: [...db.auditLogs, ...newLogs],
+    });
+
+    setEndServicePeriod(null);
+    setExitNote('');
+    setBanOnExit(false);
+    setBanOnExitReason('');
+    setEndServiceError('');
+  };
+
+  const handleViewAttachment = async (relativePath: string, fileName: string) => {
+    setPreviewError(null);
+    const dataUrl = await storageService.readAttachment(relativePath);
+    if (!dataUrl) {
+      setPreviewError(`${AR.people.profile.attachmentNotFoundPrefix} (${fileName})`);
+      return;
+    }
+    setPreviewImage({ fileName, dataUrl });
+  };
+
+  if (selectedPerson) {
+    return (
+      <div className="space-y-4 max-w-6xl">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() => onSelectPerson(null)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 transition-colors"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+            <span>{AR.people.profile.backToList}</span>
+          </button>
+
+          {!isReadOnly && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openEditPersonModal(selectedPerson)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 transition-colors"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>{AR.people.profile.editBasicInfo}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBanModalPerson(selectedPerson);
+                  setBanReasonInput(selectedPerson.banReason || '');
+                  setBanError('');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded transition-colors ${
+                  selectedPerson.isBannedFromRehire
+                    ? 'text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100'
+                    : 'text-red-800 bg-red-50 border-red-300 hover:bg-red-100'
+                }`}
+              >
+                {selectedPerson.isBannedFromRehire ? (
+                  <>
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>{AR.people.profile.unbanButton}</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>{AR.people.profile.banButton}</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleArchivePerson(selectedPerson)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 transition-colors"
+              >
+                {selectedPerson.archived ? (
+                  <>
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                    <span>{AR.people.profile.unarchiveButton}</span>
+                  </>
+                ) : (
+                  <>
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>{AR.people.profile.archiveButton}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {selectedPerson.isBannedFromRehire && (
+          <div className="p-3 bg-red-50 border border-red-300 rounded-md flex items-start gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+            <div className="text-xs">
+              <div className="font-bold text-red-950">
+                {AR.people.profile.bannedTitle}
+              </div>
+              <div className="text-red-800 mt-0.5">
+                {AR.people.profile.bannedReasonPrefix}{' '}
+                {selectedPerson.banReason || AR.people.profile.bannedReasonFallback}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Person Summary */}
+        <section className="bg-white border border-slate-200 rounded-md p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                {selectedPerson.fullNameAr}
+              </h2>
+              {selectedPerson.fullNameEn && (
+                <div className="text-xs text-slate-600 ltr-field mt-0.5 text-right">
+                  {selectedPerson.fullNameEn}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded font-medium text-slate-700">
+                {selectedPerson.nationalityType === 'egyptian'
+                  ? AR.people.profile.nationalityEgyptian
+                  : `${AR.people.profile.nationalityForeignPrefix} (${
+                      selectedPerson.passportCountry || AR.common.dash
+                    })`}
+              </span>
+              <span className="font-mono tabular-nums font-bold text-[#14476B] ltr-field px-2 py-0.5 bg-sky-50 border border-sky-200 rounded">
+                {formatIdentityDisplay(selectedPerson)}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 text-xs">
+            <div>
+              <div className="text-slate-500">{AR.people.profile.phoneLabel}</div>
+              <div className="font-semibold text-slate-900 tabular-nums ltr-field mt-0.5 text-right">
+                {selectedPerson.phone || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.stationLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {selectedPerson.station || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.previousJobLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {selectedPerson.previousJob || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.addressLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {selectedPerson.address || AR.common.dash}
+              </div>
+            </div>
+            {selectedPerson.notes && (
+              <div className="sm:col-span-2 lg:col-span-4 pt-2 border-t border-slate-100">
+                <span className="text-slate-500">{AR.people.profile.notesLabel}: </span>
+                <span className="text-slate-800">{selectedPerson.notes}</span>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Employment Periods */}
+        <section className="bg-white border border-slate-200 rounded-md p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Briefcase className="w-4 h-4 text-[#14476B]" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {AR.people.profile.periodsSectionTitle} ({selectedPersonPeriods.length})
+            </h3>
+          </div>
+
+          {selectedPersonPeriods.length === 0 ? (
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded text-xs text-slate-500">
+              {AR.people.profile.noPeriods}
+            </div>
+          ) : (
+            <div className="overflow-x-auto border border-slate-200 rounded">
+              <table className="w-full text-xs text-right">
+                <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColCode}</th>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColDept}</th>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColJob}</th>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColStart}</th>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColEnd}</th>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColExitReason}</th>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColStatus}</th>
+                    <th className="px-3 py-2 font-semibold">{AR.people.profile.periodsColAction}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {selectedPersonPeriods.map((period) => (
+                    <tr key={period.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2 font-mono tabular-nums font-bold text-[#14476B]">
+                        {period.employeeCode}
+                      </td>
+                      <td className="px-3 py-2">{period.department || AR.common.dash}</td>
+                      <td className="px-3 py-2">{period.jobTitle || AR.common.dash}</td>
+                      <td className="px-3 py-2 tabular-nums">
+                        {period.actualStartDate}
+                      </td>
+                      <td className="px-3 py-2 tabular-nums">
+                        {period.endDate || AR.common.dash}
+                      </td>
+                      <td className="px-3 py-2">
+                        <div>{period.exitReason || AR.common.dash}</div>
+                        {period.exitNote && (
+                          <div className="text-[11px] text-slate-500">{period.exitNote}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded border ${
+                            period.status === 'نشط'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              : 'bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {period.status === 'نشط'
+                            ? AR.people.table.statusActive
+                            : period.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        {period.status === 'نشط' && !isReadOnly ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEndServicePeriod(period);
+                              setExitDate(getTodayISO());
+                              setExitReason(db.settings.exitReasons[0] || 'استقالة');
+                              setExitNote('');
+                              setBanOnExit(false);
+                              setBanOnExitReason('');
+                              setEndServiceError('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors whitespace-nowrap"
+                          >
+                            <LogOut className="w-3 h-3" />
+                            <span>{AR.people.profile.endServiceButton}</span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">{AR.common.dash}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Applications List */}
+        <section className="bg-white border border-slate-200 rounded-md p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <FileText className="w-4 h-4 text-[#14476B]" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {AR.people.profile.appsSectionTitle} ({selectedPersonApps.length})
+            </h3>
+          </div>
+
+          {previewError && (
+            <div className="mb-3 p-2.5 bg-red-50 border border-red-200 rounded text-xs text-red-800">
+              {previewError}
+            </div>
+          )}
+
+          {selectedPersonApps.length === 0 ? (
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded text-xs text-slate-500">
+              {AR.people.profile.noApps}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded">
+              {selectedPersonApps.map((app) => {
+                const presentCount = app.documentsChecklist.filter(
+                  (d) => d.status === 'موجود'
+                ).length;
+                const isExpanded = expandedChecklistAppId === app.id;
+
+                return (
+                  <div key={app.id} className="p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                        <span className="font-mono tabular-nums font-bold text-[#14476B]">
+                          {AR.people.profile.appNumberPrefix} {app.applicationNumber}
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="tabular-nums text-slate-600">
+                          {AR.people.profile.appRegDatePrefix} {app.registrationDate}
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span
+                          className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded border ${getAppBadgeClass(
+                            app.status
+                          )}`}
+                        >
+                          {app.status}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedChecklistAppId(isExpanded ? null : app.id)
+                        }
+                        className="text-xs font-semibold text-[#14476B] hover:underline"
+                      >
+                        {isExpanded
+                          ? AR.people.profile.toggleDocsHide
+                          : `${AR.people.profile.toggleDocsShowPrefix} (${presentCount}/${app.documentsChecklist.length}) · ${AR.people.profile.toggleAttachmentsPrefix} (${app.attachments.length})`}
+                      </button>
+                    </div>
+
+                    {(app.department || app.jobTitle || app.approvalDate) && (
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-600">
+                        {app.department && (
+                          <span>
+                            {AR.people.profile.deptLabel} {app.department}
+                          </span>
+                        )}
+                        {app.jobTitle && (
+                          <span>
+                            · {AR.people.profile.jobLabel} {app.jobTitle}
+                          </span>
+                        )}
+                        {app.monthlySalary !== undefined && (
+                          <span className="tabular-nums">
+                            · {AR.people.profile.salaryLabel} {app.monthlySalary}{' '}
+                            {AR.common.egp}
+                          </span>
+                        )}
+                        {app.approvalDate && (
+                          <span className="tabular-nums">
+                            · {AR.people.profile.approvalDateLabel} {app.approvalDate}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {app.rehireExceptionNote && (
+                      <div className="text-xs text-red-800 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                        {AR.people.profile.exceptionNotePrefix} {app.rehireExceptionNote}
+                      </div>
+                    )}
+
+                    {app.applicantNotes && (
+                      <div className="text-xs text-slate-600">
+                        {AR.people.profile.applicantNotesPrefix} {app.applicantNotes}
+                      </div>
+                    )}
+
+                    {isExpanded && (
+                      <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-xs">
+                          {app.documentsChecklist.map((doc) => (
+                            <div
+                              key={doc.key}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded"
+                            >
+                              <span className="text-slate-800 truncate">{doc.label}</span>
+                              <span
+                                className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border shrink-0 ${
+                                  doc.status === 'موجود'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {doc.status}
+                                {doc.note ? ` (${doc.note})` : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        {app.attachments.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {app.attachments.map((att) => (
+                              <button
+                                key={att.id}
+                                type="button"
+                                onClick={() =>
+                                  handleViewAttachment(att.relativePath, att.fileName)
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#14476B] bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 transition-colors"
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                                <span>{att.fileName}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Edit Person Modal */}
+        {editingPerson && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-2xl bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {AR.people.profile.editModal.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingPerson(null)}
+                  className="p-1 text-slate-500 hover:text-slate-900"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSavePersonEdit} className="p-5 space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.fullNameAr}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.fullNameAr}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, fullNameAr: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                    {editErrors.fullNameAr && (
+                      <p className="mt-1 text-xs text-red-700">{editErrors.fullNameAr}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.fullNameEn}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.fullNameEn}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, fullNameEn: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm ltr-field border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                  </div>
+
+                  {editingPerson.nationalityType === 'egyptian' ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {AR.people.profile.editModal.nationalId}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={14}
+                        value={editForm.nationalId}
+                        onChange={(e) =>
+                          setEditForm({ ...editForm, nationalId: e.target.value })
+                        }
+                        className="w-full px-3 py-1.5 text-sm ltr-field font-mono tabular-nums border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                      />
+                      {editErrors.nationalId && (
+                        <p className="mt-1 text-xs text-red-700">
+                          {editErrors.nationalId}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.people.profile.editModal.passportNumber}
+                        </label>
+                        <input
+                          type="text"
+                          value={editForm.passportNumber}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, passportNumber: e.target.value })
+                          }
+                          className="w-full px-3 py-1.5 text-sm ltr-field font-mono border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        />
+                        {editErrors.passportNumber && (
+                          <p className="mt-1 text-xs text-red-700">
+                            {editErrors.passportNumber}
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.people.profile.editModal.passportCountry}
+                        </label>
+                        <input
+                          type="text"
+                          value={editForm.passportCountry}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, passportCountry: e.target.value })
+                          }
+                          className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        />
+                        {editErrors.passportCountry && (
+                          <p className="mt-1 text-xs text-red-700">
+                            {editErrors.passportCountry}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.phone}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.phone}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, phone: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm ltr-field tabular-nums border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                    {editErrors.phone && (
+                      <p className="mt-1 text-xs text-red-700">{editErrors.phone}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.station}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.station}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, station: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.address}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.address}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, address: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                    {editErrors.address && (
+                      <p className="mt-1 text-xs text-red-700">{editErrors.address}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.previousJob}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.previousJob}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, previousJob: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.notes}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.notes}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, notes: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {editErrors.general && (
+                  <p className="text-xs text-red-700">{editErrors.general}</p>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingPerson(null)}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded"
+                  >
+                    {AR.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEdit}
+                    className="px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] rounded hover:bg-[#0F3856]"
+                  >
+                    {isSavingEdit ? AR.common.saving : AR.common.saveChanges}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Ban / Unban Modal */}
+        {banModalPerson && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-md bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
+              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {banModalPerson.isBannedFromRehire
+                    ? AR.people.profile.banModal.unbanTitle
+                    : AR.people.profile.banModal.banTitle}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setBanModalPerson(null)}
+                  className="p-1 text-slate-500 hover:text-slate-900"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleToggleBanConfirm} className="p-4 space-y-3.5">
+                {banModalPerson.isBannedFromRehire ? (
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    {AR.people.profile.banModal.unbanConfirmPrefix}{' '}
+                    <strong>{banModalPerson.fullNameAr}</strong>
+                    {AR.people.profile.banModal.unbanConfirmSuffix}
+                  </p>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.banModal.reasonLabel}
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={banReasonInput}
+                      onChange={(e) => {
+                        setBanReasonInput(e.target.value);
+                        setBanError('');
+                      }}
+                      placeholder={AR.people.profile.banModal.reasonPlaceholder}
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                    {banError && (
+                      <p className="mt-1 text-xs text-red-700">{banError}</p>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBanModalPerson(null)}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded"
+                  >
+                    {AR.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    className={`px-4 py-1.5 text-xs font-semibold text-white rounded ${
+                      banModalPerson.isBannedFromRehire
+                        ? 'bg-emerald-700 hover:bg-emerald-800'
+                        : 'bg-red-700 hover:bg-red-800'
+                    }`}
+                  >
+                    {AR.common.confirm}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* End Service Modal */}
+        {endServicePeriod && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-lg bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
+              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {AR.people.profile.endServiceModal.titlePrefix}{' '}
+                  {endServicePeriod.employeeCode}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEndServicePeriod(null)}
+                  className="p-1 text-slate-500 hover:text-slate-900"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleEndServiceSubmit} className="p-4 space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.endServiceModal.exitDateLabel}
+                    </label>
+                    <input
+                      type="date"
+                      value={exitDate}
+                      onChange={(e) => {
+                        setExitDate(e.target.value);
+                        setEndServiceError('');
+                      }}
+                      className="w-full px-3 py-1.5 text-sm tabular-nums border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.endServiceModal.exitReasonLabel}
+                    </label>
+                    <select
+                      value={exitReason}
+                      onChange={(e) => setExitReason(e.target.value)}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    >
+                      {db.settings.exitReasons.map((reason) => (
+                        <option key={reason} value={reason}>
+                          {reason}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.people.profile.endServiceModal.exitNoteLabel}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={exitNote}
+                    onChange={(e) => setExitNote(e.target.value)}
+                    placeholder={AR.people.profile.endServiceModal.exitNotePlaceholder}
+                    className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-red-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={banOnExit}
+                      onChange={(e) => setBanOnExit(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded border-slate-300 text-red-700"
+                    />
+                    <span>{AR.people.profile.endServiceModal.banOnExitLabel}</span>
+                  </label>
+                  {banOnExit && (
+                    <input
+                      type="text"
+                      value={banOnExitReason}
+                      onChange={(e) => setBanOnExitReason(e.target.value)}
+                      placeholder={AR.people.profile.endServiceModal.banOnExitReasonPlaceholder}
+                      className="w-full px-3 py-1.5 text-sm border border-red-300 rounded focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                {endServiceError && (
+                  <p className="text-xs font-medium text-red-700">{endServiceError}</p>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEndServicePeriod(null)}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded"
+                  >
+                    {AR.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded"
+                  >
+                    {AR.people.profile.endServiceModal.submitButton}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Attachment Preview */}
+        {previewImage && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 p-4"
+            onClick={() => setPreviewImage(null)}
+          >
+            <div
+              className="max-w-3xl w-full bg-white rounded-md overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-800">
+                  {previewImage.fileName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImage(null)}
+                  className="p-1 text-slate-500 hover:text-slate-900"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-3 bg-slate-900 flex items-center justify-center max-h-[80vh] overflow-auto">
+                <img
+                  src={previewImage.dataUrl}
+                  alt={previewImage.fileName}
+                  className="max-w-full max-h-[72vh] object-contain"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // List & Search View
+  return (
+    <div className="space-y-3.5 max-w-6xl">
+      <section className="bg-white border border-slate-200 rounded-md p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[260px]">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={AR.people.searchPlaceholder}
+              className="w-full pr-9 pl-3 py-2 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={onNavigateToNewHiring}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded transition-colors whitespace-nowrap"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>{AR.people.newHiringButton}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded border border-slate-200 w-fit">
+          {(
+            [
+              { id: 'all', label: AR.people.filters.all },
+              { id: 'active', label: AR.people.filters.active },
+              { id: 'new_apps', label: AR.people.filters.newApps },
+              { id: 'approved_apps', label: AR.people.filters.approvedApps },
+              { id: 'returning', label: AR.people.filters.returning },
+              { id: 'banned', label: AR.people.filters.banned },
+              { id: 'archived', label: AR.people.filters.archived },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                filter === tab.id
+                  ? 'bg-white text-[#14476B] shadow-xs font-bold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="bg-white border border-slate-200 rounded-md overflow-hidden">
+        {filteredPeople.length === 0 ? (
+          <div className="p-8 text-center space-y-2.5">
+            <div className="text-sm font-bold text-slate-800">
+              {db.people.length === 0
+                ? AR.people.emptyState.noDataTitle
+                : AR.people.emptyState.noMatchTitle}
+            </div>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              {db.people.length === 0
+                ? AR.people.emptyState.noDataHint
+                : AR.people.emptyState.noMatchHint}
+            </p>
+            {db.people.length === 0 && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={onNavigateToNewHiring}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded transition-colors"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{AR.people.emptyState.firstApplicantButton}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-right">
+              <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                <tr>
+                  <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colName}</th>
+                  <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colIdentity}</th>
+                  <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colPhone}</th>
+                  <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colCode}</th>
+                  <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colCounts}</th>
+                  <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colStatus}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredPeople.map((person) => {
+                  const personPeriods = periodsByPerson.get(person.id) || [];
+                  const personApps = appsByPerson.get(person.id) || [];
+                  const activePeriod = personPeriods.find((p) => p.status === 'نشط');
+                  const latestPeriod = [...personPeriods].sort((a, b) =>
+                    (b.actualStartDate || '').localeCompare(a.actualStartDate || '')
+                  )[0];
+                  const latestApp = [...personApps].sort((a, b) =>
+                    (b.registrationDate || '').localeCompare(a.registrationDate || '')
+                  )[0];
+
+                  return (
+                    <tr
+                      key={person.id}
+                      onClick={() => onSelectPerson(person.id)}
+                      className="hover:bg-slate-50 cursor-pointer transition-colors"
+                    >
+                      <td className="px-3.5 py-2">
+                        <div className="font-semibold text-slate-900">
+                          {person.fullNameAr}
+                        </div>
+                        {person.fullNameEn && (
+                          <div className="text-[11px] text-slate-500 ltr-field text-right">
+                            {person.fullNameEn}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-2 font-mono tabular-nums text-slate-700">
+                        <span className="ltr-field">{formatIdentityDisplay(person)}</span>
+                      </td>
+                      <td className="px-3.5 py-2 tabular-nums text-slate-700">
+                        <span className="ltr-field">{person.phone}</span>
+                      </td>
+                      <td className="px-3.5 py-2 font-mono tabular-nums">
+                        {activePeriod ? (
+                          <span className="font-bold text-[#14476B]">
+                            {activePeriod.employeeCode}
+                          </span>
+                        ) : latestPeriod ? (
+                          <span className="text-slate-500">
+                            {latestPeriod.employeeCode} {AR.people.table.previousCodeTag}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">{AR.common.dash}</span>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-2 tabular-nums text-slate-700">
+                        <span>
+                          {personPeriods.length} {AR.people.table.periodUnit}
+                        </span>
+                        <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          {personApps.length} {AR.people.table.appUnit}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-2">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                          {activePeriod ? (
+                            <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
+                              {AR.people.table.statusActive}
+                            </span>
+                          ) : latestApp ? (
+                            <span
+                              className={`px-2 py-0.5 rounded border ${getAppBadgeClass(
+                                latestApp.status
+                              )}`}
+                            >
+                              {latestApp.status}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded">
+                              {AR.people.table.statusRegistered}
+                            </span>
+                          )}
+                          {person.isBannedFromRehire && (
+                            <span className="px-2 py-0.5 bg-red-50 text-red-800 border border-red-200 rounded">
+                              {AR.people.table.statusBannedBadge}
+                            </span>
+                          )}
+                          {person.archived && (
+                            <span className="px-2 py-0.5 bg-slate-200 text-slate-700 border border-slate-300 rounded">
+                              {AR.people.table.statusArchivedBadge}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

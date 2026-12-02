@@ -1,0 +1,156 @@
+export type NationalityType = 'egyptian' | 'foreign';
+
+export type ApplicationStatus =
+  | 'جديد'
+  | 'معتمد'
+  | 'باشر'
+  | 'مرفوض'
+  | 'لم يحضر';
+
+export type DocumentCheckStatus = 'موجود' | 'ناقص';
+
+export type ExitReason =
+  | 'استقالة'
+  | 'انقطاع'
+  | 'فصل'
+  | 'انتهاء عقد'
+  | 'أخرى';
+
+export interface DocumentChecklistItem {
+  key: string;
+  label: string;
+  status: DocumentCheckStatus;
+  note: string;
+}
+
+export interface AttachmentRecord {
+  id: string;
+  fileName: string;
+  relativePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  addedAt: string;
+}
+
+export interface PersonRecord {
+  id: string;
+  nationalityType: NationalityType;
+  nationalId?: string;
+  passportNumber?: string;
+  passportCountry?: string;
+  fullNameAr: string;
+  fullNameEn: string;
+  phone: string;
+  address: string;
+  station: string;
+  previousJob: string;
+  notes: string;
+  isBannedFromRehire: boolean;
+  banReason?: string;
+  archived?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApplicationRecord {
+  id: string;
+  applicationNumber: string; // Format: YYYY-NNNN
+  personId: string;
+  registrationDate: string; // YYYY-MM-DD (Date 1)
+  status: ApplicationStatus;
+  stationAtApplication: string;
+  previousJobAtApplication: string;
+  applicantNotes: string;
+  rehireExceptionNote?: string;
+  // Manager decision fields (Stage 2)
+  department?: string;
+  jobTitle?: string;
+  monthlySalary?: number;
+  approvalDate?: string; // YYYY-MM-DD (Date 2)
+  managerNotes?: string;
+  rejectionOrNoShowReason?: string;
+  // Documents & Attachments
+  documentsChecklist: DocumentChecklistItem[];
+  attachments: AttachmentRecord[];
+  // Link to resulting employment period
+  employmentPeriodId?: string;
+  archived?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmploymentPeriodRecord {
+  id: string;
+  personId: string;
+  applicationId?: string;
+  employeeCode: number; // Integer e.g. 700, 812
+  department: string;
+  jobTitle: string;
+  monthlySalary?: number;
+  actualStartDate: string; // YYYY-MM-DD (Date 3)
+  endDate?: string; // YYYY-MM-DD (Date 4)
+  exitReason?: ExitReason | string;
+  exitNote?: string;
+  isQuickExitRecord?: boolean;
+  status: 'نشط' | 'منتهي';
+  archived?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  entityType: 'person' | 'application' | 'period';
+  entityId: string;
+  entityLabel: string;
+  fieldName: string;
+  oldValue: string;
+  newValue: string;
+  changedAt: string;
+}
+
+export interface CompanyHeaderSettings {
+  nameEn: string;
+  nameAr: string;
+  addressEn: string;
+  addressAr: string;
+  contactLine: string;
+  logoDataUrl?: string;
+}
+
+export interface AppSettings {
+  initialHeadcount: number;
+  departments: string[];
+  jobTitles: string[];
+  stations: string[];
+  exitReasons: string[];
+  documentItems: string[];
+  dataFolderPath: string;
+  autoBackupEnabled: boolean;
+  autoBackupFolderPath: string;
+  lastAutoBackupDate?: string;
+  companyHeader: CompanyHeaderSettings;
+}
+
+export interface PrintexDatabase {
+  schemaVersion: number;
+  lastModified: string;
+  people: PersonRecord[];
+  applications: ApplicationRecord[];
+  employmentPeriods: EmploymentPeriodRecord[];
+  auditLogs: AuditLogRecord[];
+  settings: AppSettings;
+}
+
+export interface StorageInfo {
+  isElectron: boolean;
+  dataFolderPath: string;
+  dataFilePath: string;
+  isReadOnlyMode: boolean;
+}
+
+export interface LoadDatabaseResult {
+  database: PrintexDatabase;
+  recoveredFromBackup: boolean;
+  info: StorageInfo;
+}
