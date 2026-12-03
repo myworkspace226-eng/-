@@ -35,6 +35,7 @@ import { compressImageToJpeg } from '../utils/imageCompression';
 import { storageService } from '../services/storageService';
 import { PersonHistoryModal } from './PersonHistoryModal';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
+import { PrintActionBar } from './forms/PrintActionBar';
 import { AR } from '../strings/ar';
 
 interface NewHiringScreenProps {
@@ -87,6 +88,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [station, setStation] = useState(db.settings.stations[0] || '');
   const [customStation, setCustomStation] = useState('');
   const [previousJob, setPreviousJob] = useState('');
+  const [educationLevel, setEducationLevel] = useState('');
+  const [foreignBirthDate, setForeignBirthDate] = useState('');
   const [personNotes, setPersonNotes] = useState('');
   const [updateExistingContact, setUpdateExistingContact] = useState(false);
 
@@ -165,6 +168,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     setStation(db.settings.stations[0] || '');
     setCustomStation('');
     setPreviousJob('');
+    setEducationLevel('');
+    setForeignBirthDate('');
     setPersonNotes('');
     setUpdateExistingContact(false);
     setRegistrationDate(getTodayISO());
@@ -227,6 +232,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         setCustomStation(found.station);
       }
       setPreviousJob(found.previousJob);
+      setEducationLevel(found.educationLevel || '');
+      setForeignBirthDate(found.birthDate || '');
       setPersonNotes(found.notes);
       setUpdateExistingContact(false);
     } else {
@@ -238,6 +245,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       setStation(db.settings.stations[0] || '');
       setCustomStation('');
       setPreviousJob('');
+      setEducationLevel('');
+      setForeignBirthDate('');
       setPersonNotes('');
       setUpdateExistingContact(true);
     }
@@ -349,6 +358,11 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
             nationalityType === 'foreign' ? passportNumberInput.trim() : undefined,
           passportCountry:
             nationalityType === 'foreign' ? passportCountryInput.trim() : undefined,
+          birthDate:
+            nationalityType === 'foreign' && foreignBirthDate.trim()
+              ? foreignBirthDate.trim()
+              : undefined,
+          educationLevel: educationLevel.trim() || undefined,
           fullNameAr: fullNameAr.trim(),
           fullNameEn: fullNameEn.trim(),
           phone: phone.trim(),
@@ -401,6 +415,11 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               address: address.trim(),
               station: effectiveStation,
               previousJob: previousJob.trim(),
+              educationLevel: educationLevel.trim() || old.educationLevel,
+              birthDate:
+                nationalityType === 'foreign' && foreignBirthDate.trim()
+                  ? foreignBirthDate.trim()
+                  : old.birthDate,
               notes: personNotes.trim(),
               updatedAt: now,
             };
@@ -423,6 +442,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         status: 'جديد',
         stationAtApplication: effectiveStation || matchedPerson?.station || '',
         previousJobAtApplication: previousJob.trim() || matchedPerson?.previousJob || '',
+        educationLevel:
+          educationLevel.trim() || matchedPerson?.educationLevel || undefined,
         applicantNotes: applicantNotes.trim(),
         rehireExceptionNote: matchedPerson?.isBannedFromRehire
           ? rehireExceptionNote.trim()
@@ -1025,7 +1046,36 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                 />
               </div>
 
-              <div className="md:col-span-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.educationLevelLabel}
+                </label>
+                <input
+                  type="text"
+                  value={educationLevel}
+                  disabled={Boolean(matchedPerson && !updateExistingContact)}
+                  onChange={(e) => setEducationLevel(e.target.value)}
+                  placeholder={AR.hiring.educationLevelPlaceholder}
+                  className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
+                />
+              </div>
+
+              {nationalityType === 'foreign' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.hiring.foreignBirthDateLabel}
+                  </label>
+                  <input
+                    type="date"
+                    value={foreignBirthDate}
+                    disabled={Boolean(matchedPerson && !updateExistingContact)}
+                    onChange={(e) => setForeignBirthDate(e.target.value)}
+                    className="w-full px-3 py-1.5 text-sm tabular-nums border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
+                  />
+                </div>
+              )}
+
+              <div className={nationalityType === 'foreign' ? 'md:col-span-3' : 'md:col-span-1'}>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {AR.hiring.personNotesLabel}
                 </label>
@@ -1267,6 +1317,14 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               {errors.general}
             </div>
           )}
+
+          <PrintActionBar
+            db={db}
+            application={null}
+            isReadOnly={isReadOnly}
+            onCommitDatabase={onCommitDatabase}
+            compact
+          />
 
           <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
             <button

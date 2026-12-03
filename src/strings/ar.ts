@@ -129,6 +129,9 @@ export const AR = {
     addressPlaceholder: 'المحافظة / المركز / القرية أو الشارع',
     previousJobLabel: 'المهنة السابقة / الخبرة',
     previousJobPlaceholder: 'مثال: عامل سنجر بمصنع ...',
+    educationLevelLabel: 'المؤهل الدراسي (اختياري)',
+    educationLevelPlaceholder: 'مثال: دبلوم صناعي / بكالوريوس / متوسط',
+    foreignBirthDateLabel: 'تاريخ الميلاد (اختياري)',
     personNotesLabel: 'ملاحظات عامة على الشخص',
     personNotesPlaceholder: 'أي ملاحظات شخصية إضافية...',
 
@@ -186,6 +189,7 @@ export const AR = {
     salaryLabel: 'الراتب الشهري (ج.م)',
     salaryPlaceholder: 'مثال: 6500',
     approvalDateLabel: 'تاريخ الموافقة',
+    interviewDateLabel: 'تاريخ المقابلة (اختياري)',
     approvalDateHint: 'تنبيه: تاريخ الموافقة ليس تاريخ بدء العمل الفعلي.',
     managerNotesLabel: 'ملاحظات المدير',
     managerNotesPlaceholder: 'أي ملاحظات إضافية من مدير المصنع...',
@@ -437,4 +441,104 @@ export const AR = {
     colApprovalDate: 'تاريخ الموافقة',
     colNotes: 'ملاحظات',
   },
+
+  forms: {
+    versionLabel: '1.2',
+    currencyWord: 'جنيه مصري',
+    phonePrefix: 'هاتف:',
+    continuationBadge: 'تابع',
+    auditFieldName: 'طباعة نموذج',
+    signatureDateLabel: 'التاريخ:',
+    nationalityEgyptian: 'مصري',
+    nationalityForeign: 'أجنبي',
+
+    titles: {
+      applicant: 'استمارة بيانات متقدم للعمل',
+      approval: 'استمارة موافقة مدير المصنع على التعيين',
+      start: 'استمارة مباشرة العمل',
+    },
+
+    pdfShortNames: {
+      applicant: 'بيانات-متقدم',
+      approval: 'موافقة-المدير',
+      start: 'مباشرة-العمل',
+    },
+
+    buttons: {
+      applicant: 'طباعة نموذج 1: بيانات متقدم',
+      approval: 'طباعة نموذج 2: موافقة المدير',
+      start: 'طباعة نموذج 3: مباشرة العمل',
+      barTitle: 'النماذج الرسمية والطباعة (A4)',
+    },
+
+    disabledReasons: {
+      saveApplicationFirst: 'احفظ طلب التوظيف أولًا لإتاحة الطباعة.',
+      recordManagerDecisionFirst: 'سجّل قرار المدير أولًا',
+      recordStartWorkFirst: 'سجّل مباشرة العمل أولًا لإتاحة الطباعة.',
+    },
+
+    fields: {
+      applicationNumber: 'رقم الطلب',
+      referenceApplicationNumber: 'رقم الطلب المرجعي',
+      registrationDate: 'تاريخ التقديم',
+      fullNameAr: 'الاسم بالعربية',
+      fullNameEn: 'الاسم بالإنجليزية',
+      nationality: 'الجنسية',
+      nationalId: 'الرقم القومي',
+      passportWithCountry: 'رقم الجواز ودولة الإصدار',
+      identityLabel: 'الرقم القومي / جواز السفر',
+      birthDate: 'تاريخ الميلاد',
+      phone: 'رقم المحمول',
+      address: 'العنوان',
+      educationLevel: 'المؤهل الدراسي',
+      station: 'محطة المواصلات',
+      previousJob: 'المهنة / الخبرة السابقة',
+      notes: 'ملاحظات',
+      interviewDate: 'تاريخ المقابلة',
+      approvalDate: 'تاريخ الموافقة',
+      department: 'القسم المحدد',
+      jobTitle: 'الوظيفة المحددة',
+      monthlySalary: 'الراتب الشهري المتفق عليه',
+      managerNotes: 'ملاحظات المدير',
+      decisionStatus: 'حالة القرار',
+      rejectionOrNoShowReason: 'سبب القرار',
+      employeeCode: 'الكود الوظيفي الجديد',
+      actualStartDate: 'تاريخ المباشرة الفعلي',
+      approvedStatusLabel: 'معتمد',
+      notRecorded: 'غير مسجل',
+    },
+
+    signatures: {
+      applicant: 'توقيع المتقدم',
+      hrOfficer: 'توقيع مسؤول شؤون العاملين',
+      factoryManager: 'توقيع مدير المصنع',
+      hrApproval: 'اعتماد شؤون العاملين',
+      generalApproval: 'الاعتماد',
+    },
+
+    approvalNotStartNotice: 'تاريخ الموافقة ليس تاريخ بدء العمل',
+    controlFooterPrefix: 'نموذج رقم',
+    controlFooterVersionPrefix: 'إصدار',
+    controlFooterPrintedAtPrefix: 'طُبع في',
+
+    preview: {
+      titlePrefix: 'معاينة قبل الطباعة —',
+      zoomOut: 'تصغير',
+      zoomIn: 'تكبير',
+      fitWidth: 'ملاءمة للنافذة',
+      printButton: 'طباعة',
+      savePdfButton: 'حفظ PDF',
+      preparingPrint: 'جاري تجهيز الطباعة...',
+      preparingPdf: 'جاري إنشاء PDF...',
+      closeButton: 'إغلاق',
+      desktopOnlyMessage:
+        'الطباعة المباشرة وحفظ ملفات PDF متاحان داخل تطبيق سطح المكتب على ويندوز.',
+      printerUnavailableError:
+        'لا توجد طابعة متاحة. تأكد من توصيل الطابعة أو اختر حفظ PDF',
+      pdfSavedPrefix: 'تم حفظ ملف PDF بنجاح:',
+      printedSuccess: 'تم إرسال النموذج إلى الطابعة بنجاح.',
+      invalidRouteError: 'بيانات النموذج المطلوب طباعته غير موجودة أو غير صالحة.',
+    },
+  },
 } as const;
+

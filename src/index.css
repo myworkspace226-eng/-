@@ -117,3 +117,65 @@
   direction: ltr;
   unicode-bidi: isolate;
 }
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+.a4-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 12mm;
+  box-sizing: border-box;
+  background-color: #ffffff;
+  color: #0f172a;
+  direction: rtl;
+  font-family: "IBM Plex Sans Arabic", "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial,
+    sans-serif;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.print-avoid-break {
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.print-page-break-before {
+  page-break-before: always;
+  break-before: page;
+}
+
+.print-blank-line {
+  display: inline-block;
+  min-width: 38mm;
+  width: 100%;
+  max-width: 72mm;
+  height: 4.5mm;
+  border-bottom: 1px dotted #64748b;
+  vertical-align: bottom;
+}
+
+@media print {
+  html,
+  body {
+    width: 210mm;
+    background-color: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .a4-sheet {
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
+

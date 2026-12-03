@@ -10,4 +10,6 @@ contextBridge.exposeInMainWorld('printexAPI', {
   selectFolder: (title) => ipcRenderer.invoke('dialog:select-folder', title),
   setDataFolder: (folderPath) => ipcRenderer.invoke('storage:set-data-folder', folderPath),
   setReadOnlyMode: (isReadOnly) => ipcRenderer.invoke('storage:set-readonly', isReadOnly),
+  printForm: (payload) => ipcRenderer.invoke('print:form', payload),
+  exportFormPdf: (payload) => ipcRenderer.invoke('print:export-pdf', payload),
 });

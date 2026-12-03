@@ -1,4 +1,12 @@
-import { LoadDatabaseResult, PrintexDatabase, StorageInfo } from '../types/hr';
+import {
+  FormId,
+  LoadDatabaseResult,
+  PrintActionResult,
+  PrintexDatabase,
+  StorageInfo,
+} from '../types/hr';
+import { DEFAULT_LETTERHEAD } from '../utils/printFormatters';
+import { AR } from '../strings/ar';
 
 interface PrintexElectronBridge {
   isElectron: boolean;
@@ -13,6 +21,12 @@ interface PrintexElectronBridge {
   selectFolder: (title?: string) => Promise<string | null>;
   setDataFolder: (folderPath: string) => Promise<StorageInfo>;
   setReadOnlyMode: (isReadOnly: boolean) => Promise<StorageInfo>;
+  printForm: (payload: { formId: FormId; recordId: string }) => Promise<PrintActionResult>;
+  exportFormPdf: (payload: {
+    formId: FormId;
+    recordId: string;
+    suggestedFileName: string;
+  }) => Promise<PrintActionResult>;
 }
 
 declare global {
@@ -92,6 +106,7 @@ export function createInitialDatabase(dataFolderPath = 'المستندات/Print
         addressAr: 'شارع مصر والسودان . المنطقة الصناعية بـ2، العاشر من رمضان، القاهرة . مصر',
         contactLine: 'هاتف: 0020 55 449 8319 – 0020 55 449 8301 — info@printex.eg.com',
       },
+      letterhead: { ...DEFAULT_LETTERHEAD },
     },
   };
 }
@@ -153,6 +168,10 @@ export const storageService = {
     db.settings = {
       ...defaults.settings,
       ...db.settings,
+      letterhead: {
+        ...DEFAULT_LETTERHEAD,
+        ...(db.settings.letterhead || {}),
+      },
     };
 
     return {
@@ -224,5 +243,29 @@ export const storageService = {
       return window.printexAPI.readAttachment(relativePath);
     }
     return localStorage.getItem(`${BROWSER_ATTACHMENTS_PREFIX}${relativePath}`);
+  },
+
+  async printForm(formId: FormId, recordId: string): Promise<PrintActionResult> {
+    if (window.printexAPI?.printForm) {
+      return window.printexAPI.printForm({ formId, recordId });
+    }
+    return {
+      status: 'error',
+      message: AR.forms.preview.desktopOnlyMessage,
+    };
+  },
+
+  async exportFormPdf(
+    formId: FormId,
+    recordId: string,
+    suggestedFileName: string
+  ): Promise<PrintActionResult> {
+    if (window.printexAPI?.exportFormPdf) {
+      return window.printexAPI.exportFormPdf({ formId, recordId, suggestedFileName });
+    }
+    return {
+      status: 'error',
+      message: AR.forms.preview.desktopOnlyMessage,
+    };
   },
 };

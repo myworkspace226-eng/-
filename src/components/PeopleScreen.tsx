@@ -35,6 +35,7 @@ import {
 import { storageService } from '../services/storageService';
 import { endPeriod } from '../services/hrOperations';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
+import { PrintActionBar } from './forms/PrintActionBar';
 import { AR } from '../strings/ar';
 
 interface PeopleScreenProps {
@@ -835,6 +836,14 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       </div>
                     )}
 
+                    <PrintActionBar
+                      db={db}
+                      application={app}
+                      isReadOnly={isReadOnly}
+                      onCommitDatabase={onCommitDatabase}
+                      compact
+                    />
+
                     {isWorkflowOpen && (
                       <div className="pt-2 border-t border-slate-200 bg-slate-50/70 p-3 rounded">
                         <ApplicationWorkflowPanel
@@ -842,6 +851,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           applicationId={app.id}
                           isReadOnly={isReadOnly}
                           onCommitDatabase={onCommitDatabase}
+                          showPrintBar={false}
                         />
                       </div>
                     )}

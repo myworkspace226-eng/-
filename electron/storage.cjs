@@ -70,6 +70,17 @@ function createDefaultDatabase(dataFolderPath) {
         addressAr: 'شارع مصر والسودان . المنطقة الصناعية بـ2، العاشر من رمضان، القاهرة . مصر',
         contactLine: 'هاتف: 0020 55 449 8319 – 0020 55 449 8301 — info@printex.eg.com',
       },
+      letterhead: {
+        nameEn: 'ESSAM M.SOGHYER & CO.',
+        nameAr: 'عصام محمد صغير وشركاه',
+        addressEn: 'Misr and Sudan St. — Ind Zone B2, 10th of Ramadan, Cairo, Egypt',
+        addressAr:
+          'شارع مصر والسودان . المنطقة الصناعية بـ2 ، العاشر من رمضان ، القاهرة . مصر',
+        phoneLine: '0020 55 449 8319 – 0020 55 449 8301',
+        email: 'info@printex.eg.com',
+        logoPath: './assets/aistudio/logo.png_cd30aedc.png',
+        logoPosition: 'right',
+      },
     },
   };
 }
@@ -169,6 +180,10 @@ class PrintexStorageManager {
         return {
           dataFolderPath: parsed.dataFolderPath || this.defaultDataFolder,
           isReadOnlyMode: Boolean(parsed.isReadOnlyMode),
+          lastPrintedFolderPath:
+            typeof parsed.lastPrintedFolderPath === 'string'
+              ? parsed.lastPrintedFolderPath
+              : '',
         };
       }
     } catch {
@@ -177,6 +192,7 @@ class PrintexStorageManager {
     return {
       dataFolderPath: this.defaultDataFolder,
       isReadOnlyMode: false,
+      lastPrintedFolderPath: '',
     };
   }
 
@@ -195,6 +211,37 @@ class PrintexStorageManager {
 
   getAttachmentsFolderPath() {
     return path.join(this.getDataFolderPath(), 'attachments');
+  }
+
+  getDefaultPrintedFolderPath() {
+    const printedDir = path.join(this.getDataFolderPath(), 'printed');
+    ensureDirSync(printedDir);
+    return printedDir;
+  }
+
+  getLastPrintedFolderPath() {
+    const candidate = this.config.lastPrintedFolderPath;
+    if (candidate && typeof candidate === 'string') {
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+          return candidate;
+        }
+      } catch {
+        // fall back to default printed folder
+      }
+    }
+    return this.getDefaultPrintedFolderPath();
+  }
+
+  setLastPrintedFolderPath(folderPath) {
+    if (!folderPath || typeof folderPath !== 'string') return;
+    try {
+      const resolved = path.resolve(folderPath);
+      this.config.lastPrintedFolderPath = resolved;
+      this.saveLocalConfig();
+    } catch {
+      // ignore invalid path save
+    }
   }
 
   getInfo() {
@@ -249,9 +296,14 @@ class PrintexStorageManager {
       atomicWriteBuffer(dataPath, buf);
     }
 
+    const defaultSettings = createDefaultDatabase(this.getDataFolderPath()).settings;
     db.settings = {
-      ...createDefaultDatabase(this.getDataFolderPath()).settings,
+      ...defaultSettings,
       ...db.settings,
+      letterhead: {
+        ...defaultSettings.letterhead,
+        ...(db.settings && db.settings.letterhead ? db.settings.letterhead : {}),
+      },
       dataFolderPath: this.getDataFolderPath(),
     };
 

@@ -38,6 +38,8 @@ export interface PersonRecord {
   nationalId?: string;
   passportNumber?: string;
   passportCountry?: string;
+  birthDate?: string; // Optional YYYY-MM-DD (auto-derived for Egyptians when omitted)
+  educationLevel?: string; // Optional qualification
   fullNameAr: string;
   fullNameEn: string;
   phone: string;
@@ -61,9 +63,11 @@ export interface ApplicationRecord {
   status: ApplicationStatus;
   stationAtApplication: string;
   previousJobAtApplication: string;
+  educationLevel?: string; // Optional qualification at application time
   applicantNotes: string;
   rehireExceptionNote?: string;
   // Manager decision fields (Stage 2)
+  interviewDate?: string; // Optional YYYY-MM-DD
   department?: string;
   jobTitle?: string;
   monthlySalary?: number;
@@ -120,6 +124,28 @@ export interface CompanyHeaderSettings {
   logoDataUrl?: string;
 }
 
+export type LetterheadLogoPosition = 'right' | 'left' | 'center';
+
+export interface LetterheadSettings {
+  nameEn: string;
+  nameAr: string;
+  addressEn: string;
+  addressAr: string;
+  phoneLine: string;
+  email: string;
+  logoPath: string;
+  logoPosition: LetterheadLogoPosition;
+}
+
+export type FormId = 'applicant' | 'approval' | 'start';
+
+export type PrintActionResult =
+  | { status: 'printed' }
+  | { status: 'saved'; filePath: string }
+  | { status: 'canceled' }
+  | { status: 'busy'; message: string }
+  | { status: 'error'; message: string };
+
 export interface AppSettings {
   initialHeadcount: number;
   highestPayrollCode: number;
@@ -133,6 +159,7 @@ export interface AppSettings {
   autoBackupFolderPath: string;
   lastAutoBackupDate?: string;
   companyHeader: CompanyHeaderSettings;
+  letterhead?: LetterheadSettings;
 }
 
 export interface PrintexDatabase {

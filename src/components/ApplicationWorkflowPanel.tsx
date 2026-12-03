@@ -15,6 +15,7 @@ import {
   startEmploymentPeriod,
 } from '../services/hrOperations';
 import { getTodayISO, suggestNextEmployeeCode } from '../utils/validation';
+import { PrintActionBar } from './forms/PrintActionBar';
 import { AR } from '../strings/ar';
 
 interface ApplicationWorkflowPanelProps {
@@ -22,6 +23,7 @@ interface ApplicationWorkflowPanelProps {
   applicationId: string;
   isReadOnly: boolean;
   onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
+  showPrintBar?: boolean;
 }
 
 export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> = ({
@@ -29,6 +31,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   applicationId,
   isReadOnly,
   onCommitDatabase,
+  showPrintBar = true,
 }) => {
   const application = useMemo(
     () => db.applications.find((a) => a.id === applicationId) || null,
@@ -59,6 +62,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
 
   // Manager Decision Form State
   const [decision, setDecision] = useState<'معتمد' | 'مرفوض' | 'لم يحضر'>('معتمد');
+  const [interviewDate, setInterviewDate] = useState('');
   const [department, setDepartment] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [monthlySalary, setMonthlySalary] = useState('');
@@ -83,6 +87,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     } else {
       setDecision('معتمد');
     }
+    setInterviewDate(application.interviewDate || '');
     setDepartment(application.department || db.settings.departments[0] || '');
     setJobTitle(application.jobTitle || db.settings.jobTitles[0] || '');
     setMonthlySalary(
@@ -143,6 +148,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
       const nextDb = applyManagerDecision(db, {
         applicationId: application.id,
         decision,
+        interviewDate: interviewDate || undefined,
         department,
         jobTitle,
         monthlySalary: decision === 'معتمد' ? Number(monthlySalary) : undefined,
@@ -245,6 +251,17 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
           {application.status}
         </span>
       </div>
+
+      {showPrintBar && (
+        <PrintActionBar
+          db={db}
+          application={application}
+          period={linkedPeriod}
+          isReadOnly={isReadOnly}
+          onCommitDatabase={onCommitDatabase}
+          compact
+        />
+      )}
 
       {/* Already Started State */}
       {application.status === 'باشر' && linkedPeriod && (
@@ -476,7 +493,20 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                   )}
                 </div>
 
-                <div className="md:col-span-2 lg:col-span-4">
+                <div className="md:col-span-2 lg:col-span-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.interviewDateLabel}
+                  </label>
+                  <input
+                    type="date"
+                    value={interviewDate}
+                    disabled={isReadOnly}
+                    onChange={(e) => setInterviewDate(e.target.value)}
+                    className="w-full px-3 py-1.5 text-sm tabular-nums border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+                  />
+                </div>
+
+                <div className="md:col-span-2 lg:col-span-3">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {AR.workflow.managerNotesLabel}
                   </label>
@@ -492,32 +522,46 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
               </div>
             ) : (
               <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {AR.workflow.reasonLabel}
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={rejectionReason}
-                    disabled={isReadOnly}
-                    onChange={(e) => {
-                      setRejectionReason(e.target.value);
-                      if (decisionErrors.rejectionReason) {
-                        setDecisionErrors({ ...decisionErrors, rejectionReason: '' });
-                      }
-                    }}
-                    placeholder={AR.workflow.reasonPlaceholder}
-                    className={`w-full px-3 py-1.5 text-sm border rounded focus:outline-none focus:border-[#14476B] ${
-                      decisionErrors.rejectionReason
-                        ? 'border-red-500'
-                        : 'border-slate-300'
-                    }`}
-                  />
-                  {decisionErrors.rejectionReason && (
-                    <p className="mt-1 text-xs font-medium text-red-700">
-                      {decisionErrors.rejectionReason}
-                    </p>
-                  )}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.workflow.reasonLabel}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={rejectionReason}
+                      disabled={isReadOnly}
+                      onChange={(e) => {
+                        setRejectionReason(e.target.value);
+                        if (decisionErrors.rejectionReason) {
+                          setDecisionErrors({ ...decisionErrors, rejectionReason: '' });
+                        }
+                      }}
+                      placeholder={AR.workflow.reasonPlaceholder}
+                      className={`w-full px-3 py-1.5 text-sm border rounded focus:outline-none focus:border-[#14476B] ${
+                        decisionErrors.rejectionReason
+                          ? 'border-red-500'
+                          : 'border-slate-300'
+                      }`}
+                    />
+                    {decisionErrors.rejectionReason && (
+                      <p className="mt-1 text-xs font-medium text-red-700">
+                        {decisionErrors.rejectionReason}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.workflow.interviewDateLabel}
+                    </label>
+                    <input
+                      type="date"
+                      value={interviewDate}
+                      disabled={isReadOnly}
+                      onChange={(e) => setInterviewDate(e.target.value)}
+                      className="w-full px-3 py-1.5 text-sm tabular-nums border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">

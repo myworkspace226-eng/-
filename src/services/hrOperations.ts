@@ -1,11 +1,15 @@
 import {
+  ApplicationRecord,
   ApplicationStatus,
   AuditLogRecord,
   EmploymentPeriodRecord,
+  FormId,
   PersonRecord,
   PrintexDatabase,
 } from '../types/hr';
 import { generateId } from '../utils/validation';
+import { getFormPrintMeta } from '../utils/printFormatters';
+import { AR } from '../strings/ar';
 
 function buildAuditEntry(
   entityType: AuditLogRecord['entityType'],
@@ -42,6 +46,7 @@ function buildAuditEntry(
 export interface ManagerDecisionInput {
   applicationId: string;
   decision: 'معتمد' | 'مرفوض' | 'لم يحضر';
+  interviewDate?: string;
   department?: string;
   jobTitle?: string;
   monthlySalary?: number;
@@ -110,12 +115,16 @@ export function applyManagerDecision(
     pushLog('حالة الطلب', app.status, input.decision);
   }
 
+  const cleanInterviewDate = input.interviewDate?.trim() || undefined;
+  pushLog('تاريخ المقابلة', app.interviewDate, cleanInterviewDate);
+
   const nextApplications = db.applications.map((item) => {
     if (item.id !== app.id) return item;
     if (input.decision === 'معتمد') {
       return {
         ...item,
         status: 'معتمد' as ApplicationStatus,
+        interviewDate: cleanInterviewDate,
         department: input.department!.trim(),
         jobTitle: input.jobTitle!.trim(),
         monthlySalary: input.monthlySalary,
@@ -128,6 +137,7 @@ export function applyManagerDecision(
     return {
       ...item,
       status: input.decision as ApplicationStatus,
+      interviewDate: cleanInterviewDate,
       rejectionOrNoShowReason: input.rejectionOrNoShowReason!.trim(),
       managerNotes: (input.managerNotes || '').trim(),
       updatedAt: now,
@@ -527,5 +537,32 @@ export function createQuickExitRecord(
     people: [...db.people, quickPerson],
     employmentPeriods: [...db.employmentPeriods, quickPeriod],
     auditLogs: [...db.auditLogs, ...logs],
+  };
+}
+
+export function recordFormPrintAudit(
+  db: PrintexDatabase,
+  input: {
+    formId: FormId;
+    application: ApplicationRecord;
+    person: PersonRecord;
+  }
+): PrintexDatabase {
+  const meta = getFormPrintMeta(input.formId);
+  const now = new Date().toISOString();
+  const entry: AuditLogRecord = {
+    id: generateId(),
+    entityType: 'application',
+    entityId: input.application.id,
+    entityLabel: `${input.person.fullNameAr} (${AR.people.profile.appNumberPrefix} ${input.application.applicationNumber})`,
+    fieldName: AR.forms.auditFieldName,
+    oldValue: '',
+    newValue: `${meta.auditFormName} — ${AR.people.profile.appNumberPrefix} ${input.application.applicationNumber}`,
+    changedAt: now,
+  };
+
+  return {
+    ...db,
+    auditLogs: [...db.auditLogs, entry],
   };
 }

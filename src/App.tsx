@@ -9,13 +9,14 @@ import {
   AlertTriangle,
   Lock,
 } from 'lucide-react';
-import { PrintexDatabase, StorageInfo } from './types/hr';
+import { FormId, PrintexDatabase, StorageInfo } from './types/hr';
 import { storageService } from './services/storageService';
 import { NewHiringScreen } from './components/NewHiringScreen';
 import { PeopleScreen } from './components/PeopleScreen';
 import { ExitScreen } from './components/ExitScreen';
 import { AuditLogScreen } from './components/AuditLogScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { FormPrintRenderer } from './components/forms/FormPrintRenderer';
 import { AR } from './strings/ar';
 
 type ActiveScreen =
@@ -25,6 +26,19 @@ type ActiveScreen =
   | 'audit-log'
   | 'settings';
 
+function parsePrintHash(hash: string): { formId: FormId; recordId: string } | null {
+  const match = /^#\/print\/(applicant|approval|start)\/([^/?#]+)$/.exec(hash || '');
+  if (!match) return null;
+  try {
+    return {
+      formId: match[1] as FormId,
+      recordId: decodeURIComponent(match[2]),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [db, setDb] = useState<PrintexDatabase | null>(null);
   const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
@@ -33,6 +47,18 @@ export default function App() {
 
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>('new-hiring');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const [printRoute, setPrintRoute] = useState<{
+    formId: FormId;
+    recordId: string;
+  } | null>(() => parsePrintHash(window.location.hash));
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setPrintRoute(parsePrintHash(window.location.hash));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -72,7 +98,11 @@ export default function App() {
 
   if (loadError) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] p-6">
+      <div
+        data-print-error={printRoute ? 'true' : undefined}
+        data-error-message={printRoute ? loadError : undefined}
+        className="min-h-screen flex items-center justify-center bg-[#F1F5F9] p-6"
+      >
         <div className="max-w-lg w-full bg-white border border-red-200 rounded-md p-5 space-y-2.5">
           <h1 className="text-base font-bold text-red-900">
             {AR.app.loadErrorTitle}
@@ -87,6 +117,18 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-sm text-slate-600">
         {AR.app.loading}
+      </div>
+    );
+  }
+
+  if (printRoute) {
+    return (
+      <div className="min-h-screen bg-white">
+        <FormPrintRenderer
+          db={db}
+          formId={printRoute.formId}
+          recordId={printRoute.recordId}
+        />
       </div>
     );
   }
