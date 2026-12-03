@@ -1,7 +1,7 @@
 {
   "name": "printex-hr",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "نظام إدارة التعيينات – PRINTEX",
   "author": "PRINTEX",
   "type": "module",
@@ -78,7 +78,6 @@
     "autoprefixer": "^10.4.21",
     "electron": "^45.6.0",
     "electron-builder": "^26.18.0",
-    "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
