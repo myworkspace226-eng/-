@@ -8,11 +8,17 @@ import {
   XCircle,
   Clock,
 } from 'lucide-react';
-import { ApplicationRecord, PrintexDatabase } from '../types/hr';
+import {
+  ApplicationCategory,
+  ApplicationRecord,
+  PracticalTestStatus,
+  PrintexDatabase,
+} from '../types/hr';
 import {
   applyManagerDecision,
   inspectEmployeeCode,
   startEmploymentPeriod,
+  updateApplicationSalary,
 } from '../services/hrOperations';
 import { getTodayISO, suggestNextEmployeeCode } from '../utils/validation';
 import { PrintActionBar } from './forms/PrintActionBar';
@@ -62,6 +68,8 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
 
   // Manager Decision Form State
   const [decision, setDecision] = useState<'معتمد' | 'مرفوض' | 'لم يحضر'>('معتمد');
+  const [category, setCategory] = useState<ApplicationCategory | ''>('');
+  const [practicalTest, setPracticalTest] = useState<PracticalTestStatus | ''>('');
   const [interviewDate, setInterviewDate] = useState('');
   const [department, setDepartment] = useState('');
   const [jobTitle, setJobTitle] = useState('');
@@ -72,6 +80,12 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   const [decisionErrors, setDecisionErrors] = useState<Record<string, string>>({});
   const [decisionSavedMsg, setDecisionSavedMsg] = useState(false);
   const [isSavingDecision, setIsSavingDecision] = useState(false);
+
+  // Independent Salary Update State (editable anytime, including after started)
+  const [salaryEditInput, setSalaryEditInput] = useState('');
+  const [salaryEditError, setSalaryEditError] = useState<string | null>(null);
+  const [salaryEditSavedMsg, setSalaryEditSavedMsg] = useState(false);
+  const [isSavingSalary, setIsSavingSalary] = useState(false);
 
   // Start Work Form State
   const suggestedCode = useMemo(() => suggestNextEmployeeCode(db), [db]);
@@ -87,19 +101,24 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     } else {
       setDecision('معتمد');
     }
+    setCategory(application.category || '');
+    setPracticalTest(application.practicalTest || '');
     setInterviewDate(application.interviewDate || '');
     setDepartment(application.department || db.settings.departments[0] || '');
     setJobTitle(application.jobTitle || db.settings.jobTitles[0] || '');
-    setMonthlySalary(
-      application.monthlySalary !== undefined ? String(application.monthlySalary) : ''
-    );
+    const initialSalaryStr =
+      application.monthlySalary !== undefined ? String(application.monthlySalary) : '';
+    setMonthlySalary(initialSalaryStr);
+    setSalaryEditInput(initialSalaryStr);
     setApprovalDate(application.approvalDate || getTodayISO());
     setManagerNotes(application.managerNotes || '');
     setRejectionReason(application.rejectionOrNoShowReason || '');
     setDecisionErrors({});
     setDecisionSavedMsg(false);
+    setSalaryEditError(null);
+    setSalaryEditSavedMsg(false);
     setStartError(null);
-  }, [application?.id, application?.status]);
+  }, [application?.id, application?.status, application?.monthlySalary]);
 
   useEffect(() => {
     setEmployeeCodeInput(String(suggestedCode));
@@ -125,9 +144,11 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     if (decision === 'معتمد') {
       if (!department.trim()) errs.department = 'اختر القسم المطلوب.';
       if (!jobTitle.trim()) errs.jobTitle = 'اختر الوظيفة المطلوبة.';
-      const salaryNum = Number(monthlySalary);
-      if (!monthlySalary.trim() || !Number.isFinite(salaryNum) || salaryNum <= 0) {
-        errs.monthlySalary = 'أدخل راتبًا شهريًا صحيحًا أكبر من صفر.';
+      if (monthlySalary.trim()) {
+        const salaryNum = Number(monthlySalary.trim());
+        if (!Number.isFinite(salaryNum) || salaryNum <= 0) {
+          errs.monthlySalary = AR.workflow.salaryInvalidError;
+        }
       }
       if (!approvalDate) errs.approvalDate = 'تاريخ الموافقة مطلوب.';
     } else {
@@ -148,10 +169,15 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
       const nextDb = applyManagerDecision(db, {
         applicationId: application.id,
         decision,
+        category: category || undefined,
+        practicalTest: practicalTest || undefined,
         interviewDate: interviewDate || undefined,
         department,
         jobTitle,
-        monthlySalary: decision === 'معتمد' ? Number(monthlySalary) : undefined,
+        monthlySalary:
+          decision === 'معتمد' && monthlySalary.trim()
+            ? Number(monthlySalary.trim())
+            : undefined,
         approvalDate: decision === 'معتمد' ? approvalDate : undefined,
         managerNotes,
         rejectionOrNoShowReason: decision !== 'معتمد' ? rejectionReason : undefined,
@@ -164,6 +190,40 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
       });
     } finally {
       setIsSavingDecision(false);
+    }
+  };
+
+  const handleSaveIndependentSalary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnly) return;
+
+    let parsedSalary: number | undefined;
+    if (salaryEditInput.trim()) {
+      const num = Number(salaryEditInput.trim());
+      if (!Number.isFinite(num) || num <= 0) {
+        setSalaryEditError(AR.workflow.salaryInvalidError);
+        setSalaryEditSavedMsg(false);
+        return;
+      }
+      parsedSalary = num;
+    }
+
+    setIsSavingSalary(true);
+    setSalaryEditError(null);
+    setSalaryEditSavedMsg(false);
+    try {
+      const nextDb = updateApplicationSalary(db, {
+        applicationId: application.id,
+        monthlySalary: parsedSalary,
+      });
+      await onCommitDatabase(nextDb);
+      setSalaryEditSavedMsg(true);
+    } catch (err) {
+      setSalaryEditError(
+        err instanceof Error ? err.message : 'تعذر حفظ الراتب.'
+      );
+    } finally {
+      setIsSavingSalary(false);
     }
   };
 
@@ -263,9 +323,9 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
         />
       )}
 
-      {/* Already Started State */}
+      {/* Already Started State + Editable Salary Anytime */}
       {application.status === 'باشر' && linkedPeriod && (
-        <section className="p-4 bg-emerald-50 border border-emerald-300 rounded-md space-y-2">
+        <section className="p-4 bg-emerald-50 border border-emerald-300 rounded-md space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
             <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
             <span>{AR.workflow.startedSuccessTitle}</span>
@@ -287,12 +347,57 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
             <span>
               الوظيفة: <strong>{linkedPeriod.jobTitle}</strong>
             </span>
-            {linkedPeriod.monthlySalary !== undefined && (
+            {(application.monthlySalary ?? linkedPeriod.monthlySalary) !== undefined && (
               <span className="tabular-nums">
-                الراتب: <strong>{linkedPeriod.monthlySalary}</strong> {AR.common.egp}
+                {AR.workflow.salaryLabel}:{' '}
+                <strong>{application.monthlySalary ?? linkedPeriod.monthlySalary}</strong>{' '}
+                {AR.common.egp}
               </span>
             )}
           </div>
+
+          {!isReadOnly && (
+            <form
+              onSubmit={handleSaveIndependentSalary}
+              className="pt-2.5 border-t border-emerald-200 flex flex-wrap items-end gap-2.5"
+            >
+              <div className="min-w-[200px]">
+                <label className="block text-xs font-semibold text-emerald-950 mb-1">
+                  {AR.workflow.updateSalarySectionTitle} ({AR.common.egp})
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={salaryEditInput}
+                  onChange={(e) => {
+                    setSalaryEditInput(e.target.value);
+                    setSalaryEditError(null);
+                    setSalaryEditSavedMsg(false);
+                  }}
+                  placeholder={AR.workflow.salaryPlaceholder}
+                  className="w-full px-3 py-1.5 text-sm bg-white tabular-nums ltr-field text-right border border-emerald-300 rounded focus:outline-none focus:border-[#14476B]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isSavingSalary}
+                className="px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] disabled:opacity-50 rounded transition-colors whitespace-nowrap"
+              >
+                {isSavingSalary ? AR.common.saving : AR.workflow.updateSalaryButton}
+              </button>
+              {salaryEditError && (
+                <span className="text-xs font-medium text-red-700">
+                  {salaryEditError}
+                </span>
+              )}
+              {salaryEditSavedMsg && (
+                <span className="text-xs font-semibold text-emerald-800">
+                  {AR.workflow.salarySavedNotice}
+                </span>
+              )}
+            </form>
+          )}
         </section>
       )}
 
@@ -377,6 +482,27 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.categoryLabel}
+                  </label>
+                  <select
+                    value={category}
+                    disabled={isReadOnly}
+                    onChange={(e) =>
+                      setCategory(e.target.value as ApplicationCategory | '')
+                    }
+                    className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+                  >
+                    <option value="">{AR.workflow.categorySelectDefault}</option>
+                    {AR.hiring.categoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {AR.workflow.departmentLabel} <span className="text-red-600">*</span>
                   </label>
                   <select
@@ -439,7 +565,31 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {AR.workflow.salaryLabel} <span className="text-red-600">*</span>
+                    {AR.workflow.practicalTestLabel}
+                  </label>
+                  <select
+                    value={practicalTest}
+                    disabled={isReadOnly}
+                    onChange={(e) =>
+                      setPracticalTest(e.target.value as PracticalTestStatus | '')
+                    }
+                    className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+                  >
+                    <option value="">{AR.workflow.practicalTestSelectDefault}</option>
+                    {AR.workflow.practicalTestOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.workflow.salaryLabel}{' '}
+                    <span className="text-slate-400 font-normal">
+                      {AR.common.optional}
+                    </span>
                   </label>
                   <input
                     type="number"
@@ -458,6 +608,9 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                       decisionErrors.monthlySalary ? 'border-red-500' : 'border-slate-300'
                     }`}
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {AR.workflow.salaryOptionalHint}
+                  </p>
                   {decisionErrors.monthlySalary && (
                     <p className="mt-1 text-xs text-red-700">
                       {decisionErrors.monthlySalary}
@@ -493,7 +646,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                   )}
                 </div>
 
-                <div className="md:col-span-2 lg:col-span-1">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {AR.workflow.interviewDateLabel}
                   </label>
@@ -506,7 +659,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                   />
                 </div>
 
-                <div className="md:col-span-2 lg:col-span-3">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     {AR.workflow.managerNotesLabel}
                   </label>

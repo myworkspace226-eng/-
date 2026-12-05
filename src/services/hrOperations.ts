@@ -1,10 +1,12 @@
 import {
+  ApplicationCategory,
   ApplicationRecord,
   ApplicationStatus,
   AuditLogRecord,
   EmploymentPeriodRecord,
   FormId,
   PersonRecord,
+  PracticalTestStatus,
   PrintexDatabase,
 } from '../types/hr';
 import { generateId } from '../utils/validation';
@@ -46,6 +48,8 @@ function buildAuditEntry(
 export interface ManagerDecisionInput {
   applicationId: string;
   decision: 'معتمد' | 'مرفوض' | 'لم يحضر';
+  category?: ApplicationCategory;
+  practicalTest?: PracticalTestStatus;
   interviewDate?: string;
   department?: string;
   jobTitle?: string;
@@ -93,19 +97,20 @@ export function applyManagerDecision(
     if (!input.department?.trim()) throw new Error('القسم مطلوب عند الاعتماد.');
     if (!input.jobTitle?.trim()) throw new Error('الوظيفة مطلوبة عند الاعتماد.');
     if (
-      input.monthlySalary === undefined ||
-      !Number.isFinite(input.monthlySalary) ||
-      input.monthlySalary <= 0
+      input.monthlySalary !== undefined &&
+      (!Number.isFinite(input.monthlySalary) || input.monthlySalary <= 0)
     ) {
-      throw new Error('الراتب الشهري بالجنيه يجب أن يكون رقمًا أكبر من صفر.');
+      throw new Error('يجب أن يكون الراتب رقمًا أكبر من صفر عند إدخاله.');
     }
     if (!input.approvalDate?.trim()) {
       throw new Error('تاريخ موافقة المدير مطلوب.');
     }
 
     pushLog('حالة الطلب', app.status, 'معتمد');
+    pushLog('الفئة', app.category, input.category);
     pushLog('القسم', app.department, input.department.trim());
     pushLog('الوظيفة', app.jobTitle, input.jobTitle.trim());
+    pushLog('الاختبار العملي', app.practicalTest, input.practicalTest);
     pushLog('الراتب', app.monthlySalary, input.monthlySalary);
     pushLog('تاريخ الموافقة', app.approvalDate, input.approvalDate.trim());
   } else {
@@ -124,10 +129,15 @@ export function applyManagerDecision(
       return {
         ...item,
         status: 'معتمد' as ApplicationStatus,
+        category: input.category || item.category,
+        practicalTest: input.practicalTest || item.practicalTest,
         interviewDate: cleanInterviewDate,
         department: input.department!.trim(),
         jobTitle: input.jobTitle!.trim(),
-        monthlySalary: input.monthlySalary,
+        monthlySalary:
+          input.monthlySalary !== undefined && Number.isFinite(input.monthlySalary)
+            ? input.monthlySalary
+            : undefined,
         approvalDate: input.approvalDate!.trim(),
         managerNotes: (input.managerNotes || '').trim(),
         rejectionOrNoShowReason: undefined,
@@ -137,6 +147,8 @@ export function applyManagerDecision(
     return {
       ...item,
       status: input.decision as ApplicationStatus,
+      category: input.category || item.category,
+      practicalTest: input.practicalTest || item.practicalTest,
       interviewDate: cleanInterviewDate,
       rejectionOrNoShowReason: input.rejectionOrNoShowReason!.trim(),
       managerNotes: (input.managerNotes || '').trim(),
@@ -148,6 +160,74 @@ export function applyManagerDecision(
     ...db,
     applications: nextApplications,
     auditLogs: [...db.auditLogs, ...logs],
+  };
+}
+
+export function updateApplicationSalary(
+  db: PrintexDatabase,
+  input: {
+    applicationId: string;
+    monthlySalary?: number;
+  }
+): PrintexDatabase {
+  const app = db.applications.find((a) => a.id === input.applicationId);
+  if (!app) {
+    throw new Error('لم يتم العثور على طلب التوظيف المطلوب.');
+  }
+
+  if (
+    input.monthlySalary !== undefined &&
+    (!Number.isFinite(input.monthlySalary) || input.monthlySalary <= 0)
+  ) {
+    throw new Error('يجب أن يكون الراتب رقمًا أكبر من صفر عند إدخاله.');
+  }
+
+  const nextSalary =
+    input.monthlySalary !== undefined && Number.isFinite(input.monthlySalary)
+      ? input.monthlySalary
+      : undefined;
+
+  const person = db.people.find((p) => p.id === app.personId);
+  const label = `${person?.fullNameAr || 'متقدم'} (طلب ${app.applicationNumber})`;
+  const now = new Date().toISOString();
+
+  const auditEntry = buildAuditEntry(
+    'application',
+    app.id,
+    label,
+    'الراتب',
+    app.monthlySalary,
+    nextSalary,
+    now
+  );
+
+  const nextApplications = db.applications.map((item) =>
+    item.id === app.id
+      ? {
+          ...item,
+          monthlySalary: nextSalary,
+          updatedAt: now,
+        }
+      : item
+  );
+
+  const nextPeriods = app.employmentPeriodId
+    ? db.employmentPeriods.map((period) =>
+        period.id === app.employmentPeriodId
+          ? {
+              ...period,
+              monthlySalary: nextSalary,
+              updatedAt: now,
+            }
+          : period
+      )
+    : db.employmentPeriods;
+
+  return {
+    ...db,
+    applications: nextApplications,
+    employmentPeriods: nextPeriods,
+    auditLogs: auditEntry ? [...db.auditLogs, auditEntry] : db.auditLogs,
   };
 }
 

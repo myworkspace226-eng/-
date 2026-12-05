@@ -21,9 +21,9 @@ interface PrintexElectronBridge {
   selectFolder: (title?: string) => Promise<string | null>;
   setDataFolder: (folderPath: string) => Promise<StorageInfo>;
   setReadOnlyMode: (isReadOnly: boolean) => Promise<StorageInfo>;
-  printForm: (payload: { formId: FormId; recordId: string }) => Promise<PrintActionResult>;
+  printForm: (payload: { formId: string; recordId: string }) => Promise<PrintActionResult>;
   exportFormPdf: (payload: {
-    formId: FormId;
+    formId: string;
     recordId: string;
     suggestedFileName: string;
   }) => Promise<PrintActionResult>;
@@ -247,7 +247,9 @@ export const storageService = {
 
   async printForm(formId: FormId, recordId: string): Promise<PrintActionResult> {
     if (window.printexAPI?.printForm) {
-      return window.printexAPI.printForm({ formId, recordId });
+      // Frozen Electron IPC/App hash route maps 'hiring' via 'approval' slot cleanly
+      const ipcFormId = formId === 'hiring' ? 'approval' : formId;
+      return window.printexAPI.printForm({ formId: ipcFormId, recordId });
     }
     return {
       status: 'error',
@@ -261,7 +263,12 @@ export const storageService = {
     suggestedFileName: string
   ): Promise<PrintActionResult> {
     if (window.printexAPI?.exportFormPdf) {
-      return window.printexAPI.exportFormPdf({ formId, recordId, suggestedFileName });
+      const ipcFormId = formId === 'hiring' ? 'approval' : formId;
+      return window.printexAPI.exportFormPdf({
+        formId: ipcFormId,
+        recordId,
+        suggestedFileName,
+      });
     }
     return {
       status: 'error',

@@ -7,9 +7,7 @@ import {
   PrintexDatabase,
 } from '../../types/hr';
 import { AR } from '../../strings/ar';
-import { FormApplicant } from './FormApplicant';
-import { FormApproval } from './FormApproval';
-import { FormStart } from './FormStart';
+import { FormHiring } from './FormHiring';
 
 export interface ResolvedFormRecords {
   person: PersonRecord;
@@ -19,43 +17,45 @@ export interface ResolvedFormRecords {
 
 export function resolveFormRecords(
   db: PrintexDatabase,
-  formId: FormId,
+  formId: FormId | string,
   recordId: string
 ): { ok: true; data: ResolvedFormRecords } | { ok: false; error: string } {
-  if (!recordId) {
+  if (!recordId || (formId !== 'hiring' && formId !== 'approval')) {
     return { ok: false, error: AR.forms.preview.invalidRouteError };
   }
 
-  let application: ApplicationRecord | undefined;
+  let application = db.applications.find((a) => a.id === recordId);
   let period: EmploymentPeriodRecord | undefined;
 
-  if (formId === 'start') {
+  if (!application) {
     period = db.employmentPeriods.find((p) => p.id === recordId);
     if (period?.applicationId) {
       application = db.applications.find((a) => a.id === period!.applicationId);
     }
-    if (!application) {
-      application = db.applications.find((a) => a.id === recordId);
-      if (application?.employmentPeriodId) {
-        period = db.employmentPeriods.find(
-          (p) => p.id === application!.employmentPeriodId
-        );
-      }
-    }
-    if (!application || !period || application.status !== 'باشر') {
-      return { ok: false, error: AR.forms.disabledReasons.recordStartWorkFirst };
-    }
-  } else {
-    application = db.applications.find((a) => a.id === recordId);
-    if (!application) {
-      return { ok: false, error: AR.forms.disabledReasons.saveApplicationFirst };
-    }
-    if (formId === 'approval' && application.status === 'جديد') {
-      return {
-        ok: false,
-        error: AR.forms.disabledReasons.recordManagerDecisionFirst,
-      };
-    }
+  }
+
+  if (!application) {
+    return { ok: false, error: AR.forms.disabledReasons.saveApplicationFirst };
+  }
+
+  if (application.status === 'جديد') {
+    return {
+      ok: false,
+      error: AR.forms.disabledReasons.recordManagerDecisionFirst,
+    };
+  }
+
+  if (application.status === 'مرفوض' || application.status === 'لم يحضر') {
+    return {
+      ok: false,
+      error: AR.forms.disabledReasons.rejectedOrNoShowBlocked,
+    };
+  }
+
+  if (!period && application.employmentPeriodId) {
+    period = db.employmentPeriods.find(
+      (p) => p.id === application!.employmentPeriodId
+    );
   }
 
   const person = db.people.find((p) => p.id === application!.personId);
@@ -75,7 +75,7 @@ export function resolveFormRecords(
 
 interface FormPrintRendererProps {
   db: PrintexDatabase;
-  formId: FormId;
+  formId: FormId | string;
   recordId: string;
   printedAt?: string;
 }
@@ -103,34 +103,14 @@ export const FormPrintRenderer: React.FC<FormPrintRendererProps> = ({
   const { person, application, period } = resolved.data;
   const letterhead = db.settings.letterhead;
 
-  switch (formId) {
-    case 'applicant':
-      return (
-        <FormApplicant
-          person={person}
-          application={application}
-          letterhead={letterhead}
-          printedAt={printedAt}
-        />
-      );
-    case 'approval':
-      return (
-        <FormApproval
-          person={person}
-          application={application}
-          letterhead={letterhead}
-          printedAt={printedAt}
-        />
-      );
-    case 'start':
-      return (
-        <FormStart
-          person={person}
-          application={application}
-          period={period!}
-          letterhead={letterhead}
-          printedAt={printedAt}
-        />
-      );
-  }
+  return (
+    <FormHiring
+      person={person}
+      application={application}
+      period={period}
+      letterhead={letterhead}
+      printedAt={printedAt}
+    />
+  );
 };
+

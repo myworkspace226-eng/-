@@ -1,4 +1,9 @@
-import { FormId, LetterheadSettings } from '../types/hr';
+import {
+  FormId,
+  GenderType,
+  LetterheadSettings,
+  NationalityType,
+} from '../types/hr';
 import { AR } from '../strings/ar';
 
 export const DEFAULT_LETTERHEAD: LetterheadSettings = {
@@ -31,6 +36,52 @@ export function safePrintText(value: unknown): string {
     return '';
   }
   return text;
+}
+
+/**
+ * Derives gender from 14-digit Egyptian National ID (13th digit: odd = male, even = female).
+ */
+export function deriveGenderFromEgyptianId(
+  nationalId?: string | null
+): GenderType | undefined {
+  const clean = safePrintText(nationalId);
+  if (!/^\d{14}$/.test(clean)) return undefined;
+  const serialGenderDigit = Number(clean.charAt(12));
+  if (!Number.isFinite(serialGenderDigit)) return undefined;
+  return serialGenderDigit % 2 === 1 ? 'ذكر' : 'أنثى';
+}
+
+export function resolvePersonGender(person: {
+  nationalityType: NationalityType;
+  nationalId?: string;
+  gender?: GenderType;
+}): GenderType | '' {
+  if (person.nationalityType === 'egyptian') {
+    return deriveGenderFromEgyptianId(person.nationalId) || person.gender || '';
+  }
+  return person.gender || '';
+}
+
+export function isMilitaryRequired(person: {
+  nationalityType: NationalityType;
+  nationalId?: string;
+  gender?: GenderType;
+}): boolean {
+  if (person.nationalityType !== 'egyptian') return false;
+  return resolvePersonGender(person) === 'ذكر';
+}
+
+export function resolveMilitaryStatusDisplay(person: {
+  nationalityType: NationalityType;
+  nationalId?: string;
+  gender?: GenderType;
+  militaryStatus?: string;
+}): string {
+  if (!isMilitaryRequired(person)) {
+    return AR.forms.fields.notRequired;
+  }
+  const clean = safePrintText(person.militaryStatus);
+  return clean === AR.forms.fields.notRequired ? '' : clean;
 }
 
 /**
@@ -88,40 +139,23 @@ export function formatSalaryEgp(amount?: number | null): string {
   return `${formatted} ${AR.forms.currencyWord}`;
 }
 
-export function getFormPrintMeta(formId: FormId): {
+export function getFormPrintMeta(_formId: FormId = 'hiring'): {
   number: string;
   title: string;
   shortPdfName: string;
   auditFormName: string;
 } {
-  switch (formId) {
-    case 'applicant':
-      return {
-        number: '1',
-        title: AR.forms.titles.applicant,
-        shortPdfName: AR.forms.pdfShortNames.applicant,
-        auditFormName: AR.forms.titles.applicant,
-      };
-    case 'approval':
-      return {
-        number: '2',
-        title: AR.forms.titles.approval,
-        shortPdfName: AR.forms.pdfShortNames.approval,
-        auditFormName: AR.forms.titles.approval,
-      };
-    case 'start':
-      return {
-        number: '3',
-        title: AR.forms.titles.start,
-        shortPdfName: AR.forms.pdfShortNames.start,
-        auditFormName: AR.forms.titles.start,
-      };
-  }
+  return {
+    number: 'HR-01',
+    title: AR.forms.titles.hiring,
+    shortPdfName: AR.forms.pdfShortNames.hiring,
+    auditFormName: AR.forms.titles.hiring,
+  };
 }
 
 export function buildDefaultPdfFileName(
   applicationNumber: string | undefined,
-  formId: FormId
+  formId: FormId = 'hiring'
 ): string {
   const meta = getFormPrintMeta(formId);
   const safeAppNum = (safePrintText(applicationNumber) || 'NO-APP').replace(

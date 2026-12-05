@@ -16,6 +16,19 @@ export type ExitReason =
   | 'انتهاء عقد'
   | 'أخرى';
 
+export type GenderType = 'ذكر' | 'أنثى';
+export type MaritalStatusType = 'أعزب' | 'متزوج' | 'مطلق' | 'أرمل';
+export type ReligionType = 'مسلم' | 'مسيحي' | 'أخرى';
+export type MilitaryStatusType =
+  | 'أدى الخدمة'
+  | 'معاف'
+  | 'مؤجل'
+  | 'تحت الطلب'
+  | 'لم يبلغ السن'
+  | 'غير مطلوب';
+export type ApplicationCategory = 'موظف' | 'عامل';
+export type PracticalTestStatus = 'تم' | 'غير مطلوب';
+
 export interface DocumentChecklistItem {
   key: string;
   label: string;
@@ -39,6 +52,11 @@ export interface PersonRecord {
   passportNumber?: string;
   passportCountry?: string;
   birthDate?: string; // Optional YYYY-MM-DD (auto-derived for Egyptians when omitted)
+  gender?: GenderType; // Auto-derived for Egyptians, manual for foreign
+  maritalStatus?: MaritalStatusType;
+  religion?: ReligionType;
+  militaryStatus?: MilitaryStatusType; // Egyptian males only; 'غير مطلوب' for females & foreigners
+  lastSalary?: number;
   educationLevel?: string; // Optional qualification
   fullNameAr: string;
   fullNameEn: string;
@@ -66,7 +84,9 @@ export interface ApplicationRecord {
   educationLevel?: string; // Optional qualification at application time
   applicantNotes: string;
   rehireExceptionNote?: string;
-  // Manager decision fields (Stage 2)
+  // Manager decision fields (Stage 2 / 3.5)
+  category?: ApplicationCategory;
+  practicalTest?: PracticalTestStatus;
   interviewDate?: string; // Optional YYYY-MM-DD
   department?: string;
   jobTitle?: string;
@@ -137,7 +157,7 @@ export interface LetterheadSettings {
   logoPosition: LetterheadLogoPosition;
 }
 
-export type FormId = 'applicant' | 'approval' | 'start';
+export type FormId = 'hiring';
 
 export type PrintActionResult =
   | { status: 'printed' }

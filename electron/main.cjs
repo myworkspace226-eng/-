@@ -1,5 +1,4 @@
 const { app, BrowserWindow, ipcMain, dialog, Menu, session } = require('electron');
-const fs = require('fs');
 const path = require('path');
 const { PrintexStorageManager, atomicWriteBuffer } = require('./storage.cjs');
 
@@ -38,36 +37,12 @@ function isAllowedAppNavigation(targetUrl, devUrl, distIndexPath) {
 function createWindow() {
   Menu.setApplicationMenu(null);
 
-  const buildIcon = path.join(__dirname, '..', 'build', 'icon.png');
-  const distIcon = path.join(
-    __dirname,
-    '..',
-    'dist',
-    'assets',
-    'aistudio',
-    'logo.png_cd30aedc.png'
-  );
-  const publicIcon = path.join(
-    __dirname,
-    '..',
-    'public',
-    'assets',
-    'aistudio',
-    'logo.png_cd30aedc.png'
-  );
-  const iconPath = fs.existsSync(buildIcon)
-    ? buildIcon
-    : fs.existsSync(distIcon)
-      ? distIcon
-      : publicIcon;
-
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 860,
     minWidth: 1100,
     minHeight: 720,
     title: 'نظام التعيينات – PRINTEX',
-    icon: iconPath,
     backgroundColor: '#F1F5F9',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

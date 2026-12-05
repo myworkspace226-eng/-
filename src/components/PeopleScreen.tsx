@@ -20,8 +20,12 @@ import {
   ApplicationRecord,
   AuditLogRecord,
   EmploymentPeriodRecord,
+  GenderType,
+  MaritalStatusType,
+  MilitaryStatusType,
   PersonRecord,
   PrintexDatabase,
+  ReligionType,
 } from '../types/hr';
 import {
   formatIdentityDisplay,
@@ -32,6 +36,12 @@ import {
   validatePassport,
   validatePhone,
 } from '../utils/validation';
+import {
+  deriveGenderFromEgyptianId,
+  isMilitaryRequired,
+  resolveMilitaryStatusDisplay,
+  resolvePersonGender,
+} from '../utils/printFormatters';
 import { storageService } from '../services/storageService';
 import { endPeriod } from '../services/hrOperations';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
@@ -81,6 +91,8 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<PeopleFilter>('all');
+  const [genderFilter, setGenderFilter] = useState<'all' | GenderType>('all');
+  const [religionFilter, setReligionFilter] = useState<'all' | ReligionType>('all');
 
   const [editingPerson, setEditingPerson] = useState<PersonRecord | null>(null);
   const [editForm, setEditForm] = useState({
@@ -93,6 +105,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     address: '',
     station: '',
     previousJob: '',
+    educationLevel: '',
+    gender: '' as GenderType | '',
+    maritalStatus: '' as MaritalStatusType | '',
+    religion: '' as ReligionType | '',
+    militaryStatus: '' as MilitaryStatusType | '',
+    lastSalary: '',
     notes: '',
   });
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
@@ -174,6 +192,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         if (filter === 'returning' && personPeriods.length < 2) return false;
         if (filter === 'banned' && !person.isBannedFromRehire) return false;
 
+        const personGender = resolvePersonGender(person);
+        if (genderFilter !== 'all' && personGender !== genderFilter) return false;
+        if (religionFilter !== 'all' && person.religion !== religionFilter) return false;
+
         if (!q) return true;
 
         if (person.fullNameAr.toLowerCase().includes(q)) return true;
@@ -182,6 +204,14 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         if ((person.passportNumber || '').toLowerCase().includes(q)) return true;
         if ((person.passportCountry || '').toLowerCase().includes(q)) return true;
         if (person.phone.toLowerCase().includes(q)) return true;
+        if (personGender.toLowerCase().includes(q)) return true;
+        if ((person.religion || '').toLowerCase().includes(q)) return true;
+        if ((person.maritalStatus || '').toLowerCase().includes(q)) return true;
+        if (
+          personApps.some((a) => (a.category || '').toLowerCase().includes(q))
+        ) {
+          return true;
+        }
 
         const codeMatch = personPeriods.some(
           (p) => String(p.employeeCode) === q || String(p.employeeCode).includes(q)
@@ -191,7 +221,15 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         return false;
       })
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-  }, [db.people, periodsByPerson, appsByPerson, filter, searchQuery]);
+  }, [
+    db.people,
+    periodsByPerson,
+    appsByPerson,
+    filter,
+    genderFilter,
+    religionFilter,
+    searchQuery,
+  ]);
 
   const selectedPerson = useMemo(
     () => db.people.find((p) => p.id === selectedPersonId) || null,
@@ -230,6 +268,20 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     return parseEgyptianNationalId(editForm.nationalId);
   }, [editingPerson, editForm.nationalId]);
 
+  const editEffectiveGender: GenderType | undefined = editingPerson
+    ? editingPerson.nationalityType === 'egyptian'
+      ? deriveGenderFromEgyptianId(editForm.nationalId) || editingPerson.gender
+      : editForm.gender || undefined
+    : undefined;
+
+  const showEditMilitaryField = editingPerson
+    ? isMilitaryRequired({
+        nationalityType: editingPerson.nationalityType,
+        nationalId: editForm.nationalId,
+        gender: editEffectiveGender,
+      })
+    : false;
+
   const openEditPersonModal = (person: PersonRecord) => {
     setEditingPerson(person);
     setEditForm({
@@ -242,6 +294,18 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
       address: person.address,
       station: person.station,
       previousJob: person.previousJob,
+      educationLevel: person.educationLevel || '',
+      gender:
+        person.nationalityType === 'egyptian'
+          ? deriveGenderFromEgyptianId(person.nationalId) || person.gender || ''
+          : person.gender || '',
+      maritalStatus: person.maritalStatus || '',
+      religion: person.religion || '',
+      militaryStatus:
+        person.militaryStatus && person.militaryStatus !== AR.hiring.militaryNotRequiredValue
+          ? person.militaryStatus
+          : '',
+      lastSalary: person.lastSalary !== undefined ? String(person.lastSalary) : '',
       notes: person.notes,
     });
     setEditErrors({});
@@ -253,6 +317,13 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
 
     const errs: Record<string, string> = {};
     if (!editForm.fullNameAr.trim()) errs.fullNameAr = AR.hiring.errors.fullNameArRequired;
+
+    if (editForm.lastSalary.trim()) {
+      const parsedLastSalary = Number(editForm.lastSalary.trim());
+      if (!Number.isFinite(parsedLastSalary) || parsedLastSalary <= 0) {
+        errs.lastSalary = AR.workflow.salaryInvalidError;
+      }
+    }
 
     if (!editingPerson.isQuickExitRecord) {
       const phoneErr = validatePhone(editForm.phone);
@@ -332,6 +403,23 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         );
       }
 
+      const nextGender: GenderType | undefined =
+        editingPerson.nationalityType === 'egyptian'
+          ? deriveGenderFromEgyptianId(editForm.nationalId) || editingPerson.gender
+          : editForm.gender || undefined;
+
+      const nextMilitary: MilitaryStatusType | undefined = isMilitaryRequired({
+        nationalityType: editingPerson.nationalityType,
+        nationalId: editForm.nationalId,
+        gender: nextGender,
+      })
+        ? editForm.militaryStatus || undefined
+        : AR.hiring.militaryNotRequiredValue;
+
+      const nextLastSalary = editForm.lastSalary.trim()
+        ? Number(editForm.lastSalary.trim())
+        : undefined;
+
       const nextPeople = db.people.map((p) =>
         p.id === editingPerson.id
           ? {
@@ -354,6 +442,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
               address: editForm.address.trim(),
               station: editForm.station.trim(),
               previousJob: editForm.previousJob.trim(),
+              educationLevel: editForm.educationLevel.trim() || undefined,
+              gender: nextGender,
+              maritalStatus: editForm.maritalStatus || undefined,
+              religion: editForm.religion || undefined,
+              militaryStatus: nextMilitary,
+              lastSalary: nextLastSalary,
               notes: editForm.notes.trim(),
               updatedAt: now,
             }
@@ -606,6 +700,44 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                 {selectedPerson.address || AR.common.dash}
               </div>
             </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.genderLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {resolvePersonGender(selectedPerson) || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.maritalStatusLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {selectedPerson.maritalStatus || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.religionLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {selectedPerson.religion || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.militaryStatusLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {resolveMilitaryStatusDisplay(selectedPerson) || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.educationLevelLabel}</div>
+              <div className="font-semibold text-slate-900 mt-0.5">
+                {selectedPerson.educationLevel || AR.common.dash}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">{AR.people.profile.lastSalaryLabel}</div>
+              <div className="font-semibold text-slate-900 tabular-nums mt-0.5">
+                {selectedPerson.lastSalary !== undefined
+                  ? `${selectedPerson.lastSalary} ${AR.common.egp}`
+                  : AR.common.dash}
+              </div>
+            </div>
             {selectedPerson.notes && (
               <div className="sm:col-span-2 lg:col-span-4 pt-2 border-t border-slate-100">
                 <span className="text-slate-500">{AR.people.profile.notesLabel}: </span>
@@ -758,7 +890,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3">
-                        {app.status !== 'باشر' && !isReadOnly && (
+                        {!isReadOnly && (
                           <button
                             type="button"
                             onClick={() =>
@@ -769,7 +901,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                             <span>
                               {isWorkflowOpen
                                 ? AR.people.profile.hideWorkflowButton
-                                : AR.people.profile.continueAppButton}
+                                : app.status === 'باشر'
+                                  ? AR.workflow.updateSalarySectionTitle
+                                  : AR.people.profile.continueAppButton}
                             </span>
                             {isWorkflowOpen ? (
                               <ChevronUp className="w-3 h-3" />
@@ -792,16 +926,32 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       </div>
                     </div>
 
-                    {(app.department || app.jobTitle || app.approvalDate) && (
+                    {(app.category ||
+                      app.department ||
+                      app.jobTitle ||
+                      app.practicalTest ||
+                      app.monthlySalary !== undefined ||
+                      app.approvalDate) && (
                       <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-600">
+                        {app.category && (
+                          <span>
+                            {AR.people.profile.categoryLabel} {app.category}
+                          </span>
+                        )}
                         {app.department && (
                           <span>
+                            {app.category ? '· ' : ''}
                             {AR.people.profile.deptLabel} {app.department}
                           </span>
                         )}
                         {app.jobTitle && (
                           <span>
                             · {AR.people.profile.jobLabel} {app.jobTitle}
+                          </span>
+                        )}
+                        {app.practicalTest && (
+                          <span>
+                            · {AR.people.profile.practicalTestLabel} {app.practicalTest}
                           </span>
                         )}
                         {app.monthlySalary !== undefined && (
@@ -908,8 +1058,8 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         {/* Edit Person Modal */}
         {editingPerson && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-            <div className="w-full max-w-2xl bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
-              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
                 <h3 className="text-sm font-bold text-slate-900">
                   {AR.people.profile.editModal.title}
                 </h3>
@@ -921,7 +1071,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <form onSubmit={handleSavePersonEdit} className="p-5 space-y-3.5">
+              <form
+                onSubmit={handleSavePersonEdit}
+                className="p-5 space-y-3.5 overflow-y-auto"
+              >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1084,6 +1237,139 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       }
                       className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.educationLevel}
+                    </label>
+                    <input
+                      type="text"
+                      value={editForm.educationLevel}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, educationLevel: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.gender}
+                    </label>
+                    {editingPerson.nationalityType === 'egyptian' ? (
+                      <div className="px-3 py-1.5 text-sm bg-slate-50 border border-slate-300 rounded text-slate-700">
+                        {editEffectiveGender || AR.common.dash}
+                      </div>
+                    ) : (
+                      <select
+                        value={editForm.gender}
+                        onChange={(e) =>
+                          setEditForm({
+                            ...editForm,
+                            gender: e.target.value as GenderType | '',
+                          })
+                        }
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                      >
+                        <option value="">{AR.hiring.genderSelectDefault}</option>
+                        {AR.hiring.genderOptions.map((g) => (
+                          <option key={g} value={g}>
+                            {g}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.maritalStatus}
+                    </label>
+                    <select
+                      value={editForm.maritalStatus}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          maritalStatus: e.target.value as MaritalStatusType | '',
+                        })
+                      }
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    >
+                      <option value="">{AR.hiring.maritalStatusSelectDefault}</option>
+                      {AR.hiring.maritalStatusOptions.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.religion}
+                    </label>
+                    <select
+                      value={editForm.religion}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          religion: e.target.value as ReligionType | '',
+                        })
+                      }
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    >
+                      <option value="">{AR.hiring.religionSelectDefault}</option>
+                      {AR.hiring.religionOptions.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {showEditMilitaryField && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {AR.people.profile.editModal.militaryStatus}
+                      </label>
+                      <select
+                        value={editForm.militaryStatus}
+                        onChange={(e) =>
+                          setEditForm({
+                            ...editForm,
+                            militaryStatus: e.target.value as MilitaryStatusType | '',
+                          })
+                        }
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                      >
+                        <option value="">{AR.hiring.militaryStatusSelectDefault}</option>
+                        {AR.hiring.militaryStatusOptions.map((ms) => (
+                          <option key={ms} value={ms}>
+                            {ms}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {AR.people.profile.editModal.lastSalary}
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={editForm.lastSalary}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, lastSalary: e.target.value })
+                      }
+                      className="w-full px-3 py-1.5 text-sm ltr-field text-right tabular-nums border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                    />
+                    {editErrors.lastSalary && (
+                      <p className="mt-1 text-xs text-red-700">{editErrors.lastSalary}</p>
+                    )}
                   </div>
 
                   <div>
@@ -1369,31 +1655,71 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded border border-slate-200 w-fit">
-          {(
-            [
-              { id: 'all', label: AR.people.filters.all },
-              { id: 'active', label: AR.people.filters.active },
-              { id: 'new_apps', label: AR.people.filters.newApps },
-              { id: 'approved_apps', label: AR.people.filters.approvedApps },
-              { id: 'returning', label: AR.people.filters.returning },
-              { id: 'banned', label: AR.people.filters.banned },
-              { id: 'archived', label: AR.people.filters.archived },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                filter === tab.id
-                  ? 'bg-white text-[#14476B] shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded border border-slate-200 w-fit">
+            {(
+              [
+                { id: 'all', label: AR.people.filters.all },
+                { id: 'active', label: AR.people.filters.active },
+                { id: 'new_apps', label: AR.people.filters.newApps },
+                { id: 'approved_apps', label: AR.people.filters.approvedApps },
+                { id: 'returning', label: AR.people.filters.returning },
+                { id: 'banned', label: AR.people.filters.banned },
+                { id: 'archived', label: AR.people.filters.archived },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  filter === tab.id
+                    ? 'bg-white text-[#14476B] shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <label className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
+              <span>{AR.people.filters.genderLabel}</span>
+              <select
+                value={genderFilter}
+                onChange={(e) =>
+                  setGenderFilter(e.target.value as 'all' | GenderType)
+                }
+                className="px-2.5 py-1 bg-white border border-slate-300 rounded text-slate-800 focus:outline-none focus:border-[#14476B]"
+              >
+                <option value="all">{AR.people.filters.genderAll}</option>
+                {AR.hiring.genderOptions.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
+              <span>{AR.people.filters.religionLabel}</span>
+              <select
+                value={religionFilter}
+                onChange={(e) =>
+                  setReligionFilter(e.target.value as 'all' | ReligionType)
+                }
+                className="px-2.5 py-1 bg-white border border-slate-300 rounded text-slate-800 focus:outline-none focus:border-[#14476B]"
+              >
+                <option value="all">{AR.people.filters.religionAll}</option>
+                {AR.hiring.religionOptions.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
       </section>
 

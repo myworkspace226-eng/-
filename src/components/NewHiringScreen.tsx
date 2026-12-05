@@ -12,13 +12,18 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import {
+  ApplicationCategory,
   ApplicationRecord,
   AttachmentRecord,
   AuditLogRecord,
   DocumentChecklistItem,
+  GenderType,
+  MaritalStatusType,
+  MilitaryStatusType,
   NationalityType,
   PersonRecord,
   PrintexDatabase,
+  ReligionType,
 } from '../types/hr';
 import {
   findPersonByIdentity,
@@ -31,6 +36,10 @@ import {
   validatePassport,
   validatePhone,
 } from '../utils/validation';
+import {
+  deriveGenderFromEgyptianId,
+  isMilitaryRequired,
+} from '../utils/printFormatters';
 import { compressImageToJpeg } from '../utils/imageCompression';
 import { storageService } from '../services/storageService';
 import { PersonHistoryModal } from './PersonHistoryModal';
@@ -62,6 +71,7 @@ interface FieldErrors {
   phone?: string;
   address?: string;
   station?: string;
+  lastSalary?: string;
   registrationDate?: string;
   rehireExceptionNote?: string;
   general?: string;
@@ -90,10 +100,16 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [previousJob, setPreviousJob] = useState('');
   const [educationLevel, setEducationLevel] = useState('');
   const [foreignBirthDate, setForeignBirthDate] = useState('');
+  const [gender, setGender] = useState<GenderType | ''>('');
+  const [maritalStatus, setMaritalStatus] = useState<MaritalStatusType | ''>('');
+  const [religion, setReligion] = useState<ReligionType | ''>('');
+  const [militaryStatus, setMilitaryStatus] = useState<MilitaryStatusType | ''>('');
+  const [lastSalary, setLastSalary] = useState('');
   const [personNotes, setPersonNotes] = useState('');
   const [updateExistingContact, setUpdateExistingContact] = useState(false);
 
   const [registrationDate, setRegistrationDate] = useState(getTodayISO());
+  const [category, setCategory] = useState<ApplicationCategory | ''>('');
   const [applicantNotes, setApplicantNotes] = useState('');
   const [rehireExceptionNote, setRehireExceptionNote] = useState('');
 
@@ -155,6 +171,19 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     );
   };
 
+  const derivedEgyptianGender = useMemo(() => {
+    if (nationalityType !== 'egyptian') return undefined;
+    return deriveGenderFromEgyptianId(nationalIdInput);
+  }, [nationalityType, nationalIdInput]);
+
+  const effectiveGender: GenderType | undefined =
+    nationalityType === 'egyptian'
+      ? derivedEgyptianGender || matchedPerson?.gender
+      : gender || undefined;
+
+  const showMilitaryField =
+    nationalityType === 'egyptian' && effectiveGender === 'ذكر';
+
   const resetWholeForm = () => {
     setNationalIdInput('');
     setPassportNumberInput('');
@@ -170,9 +199,15 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     setPreviousJob('');
     setEducationLevel('');
     setForeignBirthDate('');
+    setGender('');
+    setMaritalStatus('');
+    setReligion('');
+    setMilitaryStatus('');
+    setLastSalary('');
     setPersonNotes('');
     setUpdateExistingContact(false);
     setRegistrationDate(getTodayISO());
+    setCategory('');
     setApplicantNotes('');
     setRehireExceptionNote('');
     resetChecklist();
@@ -234,6 +269,19 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       setPreviousJob(found.previousJob);
       setEducationLevel(found.educationLevel || '');
       setForeignBirthDate(found.birthDate || '');
+      setGender(
+        found.nationalityType === 'egyptian'
+          ? deriveGenderFromEgyptianId(found.nationalId) || found.gender || ''
+          : found.gender || ''
+      );
+      setMaritalStatus(found.maritalStatus || '');
+      setReligion(found.religion || '');
+      setMilitaryStatus(
+        found.militaryStatus && found.militaryStatus !== AR.hiring.militaryNotRequiredValue
+          ? found.militaryStatus
+          : ''
+      );
+      setLastSalary(found.lastSalary !== undefined ? String(found.lastSalary) : '');
       setPersonNotes(found.notes);
       setUpdateExistingContact(false);
     } else {
@@ -247,9 +295,19 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       setPreviousJob('');
       setEducationLevel('');
       setForeignBirthDate('');
+      setGender(
+        nationalityType === 'egyptian'
+          ? deriveGenderFromEgyptianId(nationalIdInput) || ''
+          : ''
+      );
+      setMaritalStatus('');
+      setReligion('');
+      setMilitaryStatus('');
+      setLastSalary('');
       setPersonNotes('');
       setUpdateExistingContact(true);
     }
+    setCategory('');
   };
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -308,6 +366,12 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       if (!effectiveStation) {
         nextErrors.station = AR.hiring.errors.stationRequired;
       }
+      if (lastSalary.trim()) {
+        const parsedLastSalary = Number(lastSalary.trim());
+        if (!Number.isFinite(parsedLastSalary) || parsedLastSalary <= 0) {
+          nextErrors.lastSalary = AR.workflow.salaryInvalidError;
+        }
+      }
     }
 
     if (!registrationDate) {
@@ -347,6 +411,21 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       const nextPeople = [...db.people];
       const nextAuditLogs: AuditLogRecord[] = [...db.auditLogs];
 
+      const resolvedGenderForSave: GenderType | undefined =
+        nationalityType === 'egyptian'
+          ? deriveGenderFromEgyptianId(nationalIdInput)
+          : gender || undefined;
+
+      const resolvedMilitaryForSave: MilitaryStatusType = isMilitaryRequired({
+        nationalityType,
+        nationalId: nationalityType === 'egyptian' ? nationalIdInput : undefined,
+        gender: resolvedGenderForSave,
+      })
+        ? militaryStatus || AR.hiring.militaryNotRequiredValue
+        : AR.hiring.militaryNotRequiredValue;
+
+      const parsedLastSalary = lastSalary.trim() ? Number(lastSalary.trim()) : undefined;
+
       if (!matchedPerson) {
         personId = generateId();
         personNameForSuccess = fullNameAr.trim();
@@ -362,6 +441,14 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
             nationalityType === 'foreign' && foreignBirthDate.trim()
               ? foreignBirthDate.trim()
               : undefined,
+          gender: resolvedGenderForSave,
+          maritalStatus: maritalStatus || undefined,
+          religion: religion || undefined,
+          militaryStatus:
+            nationalityType === 'egyptian' && resolvedGenderForSave === 'ذكر'
+              ? militaryStatus || undefined
+              : AR.hiring.militaryNotRequiredValue,
+          lastSalary: parsedLastSalary,
           educationLevel: educationLevel.trim() || undefined,
           fullNameAr: fullNameAr.trim(),
           fullNameEn: fullNameEn.trim(),
@@ -415,7 +502,15 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               address: address.trim(),
               station: effectiveStation,
               previousJob: previousJob.trim(),
-              educationLevel: educationLevel.trim() || old.educationLevel,
+              educationLevel: educationLevel.trim() || undefined,
+              gender: resolvedGenderForSave || old.gender,
+              maritalStatus: maritalStatus || undefined,
+              religion: religion || undefined,
+              militaryStatus:
+                nationalityType === 'egyptian' && resolvedGenderForSave === 'ذكر'
+                  ? militaryStatus || undefined
+                  : resolvedMilitaryForSave,
+              lastSalary: parsedLastSalary,
               birthDate:
                 nationalityType === 'foreign' && foreignBirthDate.trim()
                   ? foreignBirthDate.trim()
@@ -440,6 +535,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         personId,
         registrationDate,
         status: 'جديد',
+        category: category || undefined,
         stationAtApplication: effectiveStation || matchedPerson?.station || '',
         previousJobAtApplication: previousJob.trim() || matchedPerson?.previousJob || '',
         educationLevel:
@@ -595,6 +691,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   setErrors({});
                   setLookupExecuted(false);
                   setMatchedPerson(null);
+                  setGender('');
+                  setMilitaryStatus('');
                 }}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   nationalityType === 'egyptian'
@@ -611,6 +709,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   setErrors({});
                   setLookupExecuted(false);
                   setMatchedPerson(null);
+                  setGender('');
+                  setMilitaryStatus('');
                 }}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   nationalityType === 'foreign'
@@ -1060,6 +1160,129 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.genderLabel}
+                </label>
+                {nationalityType === 'egyptian' ? (
+                  <div className="px-3 py-1.5 text-sm bg-slate-50 border border-slate-300 rounded text-slate-800 flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {effectiveGender || AR.common.dash}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {AR.hiring.genderAutoHint}
+                    </span>
+                  </div>
+                ) : (
+                  <select
+                    value={gender}
+                    disabled={Boolean(matchedPerson && !updateExistingContact)}
+                    onChange={(e) => setGender(e.target.value as GenderType | '')}
+                    className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
+                  >
+                    <option value="">{AR.hiring.genderSelectDefault}</option>
+                    {AR.hiring.genderOptions.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.maritalStatusLabel}
+                </label>
+                <select
+                  value={maritalStatus}
+                  disabled={Boolean(matchedPerson && !updateExistingContact)}
+                  onChange={(e) =>
+                    setMaritalStatus(e.target.value as MaritalStatusType | '')
+                  }
+                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
+                >
+                  <option value="">{AR.hiring.maritalStatusSelectDefault}</option>
+                  {AR.hiring.maritalStatusOptions.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.religionLabel}
+                </label>
+                <select
+                  value={religion}
+                  disabled={Boolean(matchedPerson && !updateExistingContact)}
+                  onChange={(e) => setReligion(e.target.value as ReligionType | '')}
+                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
+                >
+                  <option value="">{AR.hiring.religionSelectDefault}</option>
+                  {AR.hiring.religionOptions.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {showMilitaryField && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {AR.hiring.militaryStatusLabel}
+                  </label>
+                  <select
+                    value={militaryStatus}
+                    disabled={Boolean(matchedPerson && !updateExistingContact)}
+                    onChange={(e) =>
+                      setMilitaryStatus(e.target.value as MilitaryStatusType | '')
+                    }
+                    className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
+                  >
+                    <option value="">{AR.hiring.militaryStatusSelectDefault}</option>
+                    {AR.hiring.militaryStatusOptions.map((ms) => (
+                      <option key={ms} value={ms}>
+                        {ms}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.lastSalaryLabel}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={lastSalary}
+                  disabled={Boolean(matchedPerson && !updateExistingContact)}
+                  onChange={(e) => {
+                    setLastSalary(e.target.value);
+                    if (errors.lastSalary) {
+                      setErrors({ ...errors, lastSalary: undefined });
+                    }
+                  }}
+                  placeholder={AR.hiring.lastSalaryPlaceholder}
+                  className={`w-full px-3 py-1.5 text-sm ltr-field text-right tabular-nums border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600 ${
+                    errors.lastSalary
+                      ? 'border-red-500'
+                      : 'border-slate-300 focus:border-[#14476B]'
+                  }`}
+                />
+                {errors.lastSalary && (
+                  <p className="mt-1 text-xs font-medium text-red-700">
+                    {errors.lastSalary}
+                  </p>
+                )}
+              </div>
+
               {nationalityType === 'foreign' && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1075,7 +1298,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                 </div>
               )}
 
-              <div className={nationalityType === 'foreign' ? 'md:col-span-3' : 'md:col-span-1'}>
+              <div className={nationalityType === 'foreign' ? 'md:col-span-2' : 'md:col-span-1'}>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {AR.hiring.personNotesLabel}
                 </label>
@@ -1133,7 +1356,27 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                 )}
               </div>
 
-              <div className="md:col-span-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.categoryLabel}
+                </label>
+                <select
+                  value={category}
+                  onChange={(e) =>
+                    setCategory(e.target.value as ApplicationCategory | '')
+                  }
+                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20"
+                >
+                  <option value="">{AR.hiring.categorySelectDefault}</option>
+                  {AR.hiring.categoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {AR.hiring.applicantNotesLabel}
                 </label>

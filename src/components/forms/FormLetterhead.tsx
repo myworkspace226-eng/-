@@ -1,20 +1,20 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { LetterheadSettings } from '../../types/hr';
-import {
-  DEFAULT_LETTERHEAD,
-  formatDateTimeDDMMYYYYHHMM,
-  safePrintText,
-} from '../../utils/printFormatters';
+import { DEFAULT_LETTERHEAD, safePrintText } from '../../utils/printFormatters';
 import { AR } from '../../strings/ar';
 
 interface FormLetterheadProps {
   letterhead?: LetterheadSettings;
   formTitle: string;
+  formSubtitleEn?: string;
+  metaBar?: React.ReactNode;
 }
 
 export const FormLetterhead: React.FC<FormLetterheadProps> = ({
   letterhead,
   formTitle,
+  formSubtitleEn,
+  metaBar,
 }) => {
   const lh: LetterheadSettings = {
     ...DEFAULT_LETTERHEAD,
@@ -27,9 +27,9 @@ export const FormLetterhead: React.FC<FormLetterheadProps> = ({
   const isLeft = lh.logoPosition === 'left';
 
   return (
-    <header className="print-avoid-break mb-3">
+    <header className="print-avoid-break mb-2">
       <div
-        className={`flex gap-4 pb-2.5 border-b-2 border-[#14476B] ${
+        className={`flex gap-4 pb-2 border-b-2 border-[#14476B] ${
           isCenter
             ? 'flex-col items-center text-center'
             : isLeft
@@ -51,40 +51,40 @@ export const FormLetterhead: React.FC<FormLetterheadProps> = ({
                 setImgSrc('./build/icon.png');
               }
             }}
-            className="h-[16mm] w-auto max-w-[48mm] object-contain"
+            className="h-[14mm] w-auto max-w-[44mm] object-contain"
           />
         </div>
 
         {/* Company Details Block (verbatim required phrasing, LTR isolated for Latin/phones/email) */}
         <div
-          className={`min-w-0 flex-1 text-[9.5pt] leading-[1.45] text-slate-800 space-y-0.5 ${
+          className={`min-w-0 flex-1 text-[9pt] leading-[1.35] text-slate-800 space-y-0.5 ${
             isCenter ? 'text-center' : isLeft ? 'text-right' : 'text-left'
           }`}
         >
           <div
             dir="ltr"
-            className={`ltr-field font-bold text-[10.5pt] text-[#14476B] ${
+            className={`ltr-field font-bold text-[10pt] text-[#14476B] ${
               isCenter ? 'text-center' : isLeft ? 'text-right' : 'text-left'
             }`}
           >
             {safePrintText(lh.nameEn)}
           </div>
-          <div className="font-bold text-[10.5pt] text-slate-900">
+          <div className="font-bold text-[10pt] text-slate-900">
             {safePrintText(lh.nameAr)}
           </div>
           <div
             dir="ltr"
-            className={`ltr-field text-[8.5pt] text-slate-700 break-words ${
+            className={`ltr-field text-[8pt] text-slate-700 break-words ${
               isCenter ? 'text-center' : isLeft ? 'text-right' : 'text-left'
             }`}
           >
             {safePrintText(lh.addressEn)}
           </div>
-          <div className="text-[8.5pt] text-slate-700 break-words">
+          <div className="text-[8pt] text-slate-700 break-words">
             {safePrintText(lh.addressAr)}
           </div>
           <div
-            className={`text-[8.5pt] text-slate-700 flex flex-wrap items-center gap-x-2 ${
+            className={`text-[8pt] text-slate-700 flex flex-wrap items-center gap-x-2 ${
               isCenter
                 ? 'justify-center'
                 : isLeft
@@ -106,11 +106,20 @@ export const FormLetterhead: React.FC<FormLetterheadProps> = ({
         </div>
       </div>
 
-      {/* Prominent Centered Form Title */}
-      <div className="pt-2.5 pb-1 text-center">
-        <h1 className="text-[14pt] font-bold text-[#14476B] tracking-normal">
+      {/* Prominent Centered Form Title + Optional English Subtitle & Meta Bar */}
+      <div className="pt-1.5 pb-1 text-center space-y-0.5">
+        <h1 className="text-[13pt] font-bold text-[#14476B] tracking-normal leading-tight">
           {formTitle}
         </h1>
+        {formSubtitleEn && (
+          <div
+            dir="ltr"
+            className="ltr-field text-[9pt] font-semibold text-slate-600 leading-tight"
+          >
+            {formSubtitleEn}
+          </div>
+        )}
+        {metaBar && <div className="pt-1">{metaBar}</div>}
       </div>
     </header>
   );
@@ -141,74 +150,6 @@ export const MiniContinuationHeader: React.FC<MiniContinuationHeaderProps> = ({
         <span className="px-2 py-0.5 text-[8.5pt] font-bold bg-slate-100 border border-slate-300 rounded-xs text-[#14476B]">
           {AR.forms.continuationBadge}
         </span>
-      </div>
-    </div>
-  );
-};
-
-interface FormControlFooterProps {
-  formNumber: string;
-  printedAt: string;
-}
-
-export const FormControlFooter: React.FC<FormControlFooterProps> = ({
-  formNumber,
-  printedAt,
-}) => {
-  return (
-    <footer className="print-avoid-break pt-2 mt-3 border-t border-slate-300 flex items-center justify-between text-[8pt] text-slate-500">
-      <div>
-        {AR.forms.controlFooterPrefix}{' '}
-        <span dir="ltr" className="ltr-field tabular-nums">
-          {formNumber}
-        </span>{' '}
-        — {AR.forms.controlFooterVersionPrefix}{' '}
-        <span dir="ltr" className="ltr-field tabular-nums">
-          {AR.forms.versionLabel}
-        </span>{' '}
-        — {AR.forms.controlFooterPrintedAtPrefix}{' '}
-        <span dir="ltr" className="ltr-field tabular-nums">
-          {printedAt || formatDateTimeDDMMYYYYHHMM()}
-        </span>
-      </div>
-      <div dir="ltr" className="ltr-field font-semibold text-slate-400">
-        PRINTEX HR
-      </div>
-    </footer>
-  );
-};
-
-interface SignatureBlockProps {
-  rightBoxLabel: string;
-  leftBoxLabel: string;
-}
-
-export const SignatureBlock: React.FC<SignatureBlockProps> = ({
-  rightBoxLabel,
-  leftBoxLabel,
-}) => {
-  return (
-    <div className="print-avoid-break grid grid-cols-2 gap-5 mt-4">
-      <div className="border border-slate-400 rounded-xs p-2.5 min-h-[22mm] flex flex-col justify-between">
-        <div className="text-[9.5pt] font-bold text-slate-800">{rightBoxLabel}</div>
-        <div className="h-[11mm]" />
-        <div className="pt-1 border-t border-dotted border-slate-300 text-[8.5pt] text-slate-600 flex items-center justify-between">
-          <span>{AR.forms.signatureDateLabel}</span>
-          <span dir="ltr" className="ltr-field tracking-wider text-slate-400">
-            .... / .... / ........
-          </span>
-        </div>
-      </div>
-
-      <div className="border border-slate-400 rounded-xs p-2.5 min-h-[22mm] flex flex-col justify-between">
-        <div className="text-[9.5pt] font-bold text-slate-800">{leftBoxLabel}</div>
-        <div className="h-[11mm]" />
-        <div className="pt-1 border-t border-dotted border-slate-300 text-[8.5pt] text-slate-600 flex items-center justify-between">
-          <span>{AR.forms.signatureDateLabel}</span>
-          <span dir="ltr" className="ltr-field tracking-wider text-slate-400">
-            .... / .... / ........
-          </span>
-        </div>
       </div>
     </div>
   );
