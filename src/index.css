@@ -119,23 +119,23 @@
 }
 
 @page {
-  size: A4 portrait;
-  margin: 0;
+  size: A4;
+  margin: 10mm;
 }
 
 .a4-sheet {
-  width: 210mm;
-  min-height: 297mm;
-  padding: 12mm;
+  width: 190mm;
+  height: auto;
+  min-height: 0;
+  padding: 0;
   box-sizing: border-box;
   background-color: #ffffff;
   color: #0f172a;
   direction: rtl;
   font-family: "IBM Plex Sans Arabic", "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial,
     sans-serif;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  font-size: 9pt;
+  display: block;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
@@ -160,22 +160,357 @@
   vertical-align: bottom;
 }
 
+/* Unified single-page A4 layout for both Preview (PrintPreviewModal) and Print/PDF (#/print) */
+.hr-print-context .a4-sheet {
+  width: 190mm;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  margin: 0 auto;
+  box-shadow: none;
+  display: block;
+  font-size: 9pt;
+}
+
+.hr-print-context .hr-print-letterhead {
+  margin-bottom: 6px;
+}
+
+.hr-print-context .hr-print-letterhead-top {
+  gap: 3mm;
+  padding-bottom: 1.5mm;
+  align-items: center;
+}
+
+.hr-print-context .hr-print-logo {
+  height: 13mm;
+  max-width: 38mm;
+}
+
+.hr-print-context .hr-print-letterhead-details {
+  font-size: 8pt;
+  line-height: 1.2;
+}
+
+.hr-print-context .hr-print-letterhead-details > * + * {
+  margin-top: 0.4mm;
+}
+
+.hr-print-context .hr-print-letterhead-name {
+  font-size: 9.5pt;
+  line-height: 1.2;
+}
+
+.hr-print-context .hr-print-letterhead-address,
+.hr-print-context .hr-print-letterhead-contact {
+  font-size: 7.5pt;
+  line-height: 1.2;
+}
+
+.hr-print-context .hr-print-letterhead-title {
+  padding-top: 1.2mm;
+  padding-bottom: 0.5mm;
+}
+
+.hr-print-context .hr-print-letterhead-title h1 {
+  font-size: 12pt;
+  line-height: 1.2;
+}
+
+.hr-print-context .hr-print-letterhead-subtitle {
+  font-size: 8.5pt;
+  line-height: 1.2;
+}
+
+.hr-print-context .hr-print-letterhead-meta {
+  padding-top: 0.8mm;
+}
+
+.hr-print-context .hr-form-section {
+  margin-top: 6px;
+  page-break-inside: auto;
+  break-inside: auto;
+}
+
+.hr-print-context .hr-form-section-bar {
+  font-size: 10pt;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 3px 6px;
+  margin-bottom: 3px;
+}
+
+.hr-print-context .hr-form-table {
+  font-size: 9pt;
+  line-height: 1.25;
+}
+
+.hr-print-context .hr-form-table th,
+.hr-print-context .hr-form-table td {
+  padding: 4px;
+  line-height: 1.25;
+}
+
+.hr-print-context .hr-salary-isolated-box {
+  padding: 4px 6px;
+  margin-top: 4px;
+}
+
+.hr-print-context .hr-signatures-section {
+  margin-top: 6px;
+  page-break-inside: auto;
+  break-inside: auto;
+}
+
+.hr-print-context .hr-sig-grid {
+  gap: 6px;
+}
+
+.hr-print-context .hr-sig-box {
+  padding: 6px;
+  min-height: 22mm;
+  height: 22mm;
+}
+
+.hr-print-context .hr-worker-sig-box {
+  margin-top: 6px;
+  padding: 4px 8px;
+  min-height: 15mm;
+  height: 15mm;
+}
+
+.hr-print-context .hr-worker-sig-line {
+  height: 4.5mm;
+}
+
+.hr-print-context .hr-notes-content {
+  font-size: 9pt;
+  line-height: 1.25;
+}
+
+.hr-print-context .hr-control-footer {
+  margin-top: 6px;
+  padding-top: 4px;
+  font-size: 7.5pt;
+  page-break-inside: auto;
+  break-inside: auto;
+}
+
+.hr-print-context .print-blank-line {
+  height: 4mm;
+  min-width: 28mm;
+}
+
+/* Extra compaction pass triggered once if scale < 0.75 (padding 2px, block gap 4px) */
+.hr-print-extra-compact .hr-print-letterhead {
+  margin-bottom: 4px !important;
+}
+
+.hr-print-extra-compact .hr-print-letterhead-top {
+  gap: 2mm !important;
+  padding-bottom: 1mm !important;
+}
+
+.hr-print-extra-compact .hr-print-logo {
+  height: 11mm !important;
+  max-width: 32mm !important;
+}
+
+.hr-print-extra-compact .hr-form-section {
+  margin-top: 4px !important;
+}
+
+.hr-print-extra-compact .hr-form-section-bar {
+  padding: 2px 5px !important;
+  margin-bottom: 2px !important;
+}
+
+.hr-print-extra-compact .hr-form-table th,
+.hr-print-extra-compact .hr-form-table td {
+  padding: 2px !important;
+}
+
+.hr-print-extra-compact .hr-salary-isolated-box {
+  padding: 2px 4px !important;
+  margin-top: 4px !important;
+}
+
+.hr-print-extra-compact .hr-signatures-section {
+  margin-top: 4px !important;
+}
+
+.hr-print-extra-compact .hr-sig-grid {
+  gap: 4px !important;
+}
+
+.hr-print-extra-compact .hr-sig-box {
+  padding: 2px !important;
+}
+
+.hr-print-extra-compact .hr-worker-sig-box {
+  margin-top: 4px !important;
+  padding: 2px 6px !important;
+}
+
+.hr-print-extra-compact .hr-control-footer {
+  margin-top: 4px !important;
+  padding-top: 2px !important;
+}
+
 @media print {
   html,
   body {
-    width: 210mm;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
     background-color: #ffffff !important;
     margin: 0 !important;
     padding: 0 !important;
+    font-size: 9pt !important;
   }
 
   .a4-sheet {
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
     box-shadow: none !important;
     margin: 0 !important;
+    display: block !important;
+    font-size: 9pt !important;
   }
 
   .no-print {
     display: none !important;
+  }
+
+  .hr-print-letterhead {
+    margin-bottom: 6px !important;
+  }
+
+  .hr-print-letterhead-top {
+    gap: 3mm !important;
+    padding-bottom: 1.5mm !important;
+    align-items: center !important;
+  }
+
+  .hr-print-logo {
+    height: 13mm !important;
+    max-width: 38mm !important;
+  }
+
+  .hr-print-letterhead-details {
+    font-size: 8pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .hr-print-letterhead-details > * + * {
+    margin-top: 0.4mm !important;
+  }
+
+  .hr-print-letterhead-name {
+    font-size: 9.5pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .hr-print-letterhead-address,
+  .hr-print-letterhead-contact {
+    font-size: 7.5pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .hr-print-letterhead-title {
+    padding-top: 1.2mm !important;
+    padding-bottom: 0.5mm !important;
+  }
+
+  .hr-print-letterhead-title h1 {
+    font-size: 12pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .hr-print-letterhead-subtitle {
+    font-size: 8.5pt !important;
+    line-height: 1.2 !important;
+  }
+
+  .hr-print-letterhead-meta {
+    padding-top: 0.8mm !important;
+  }
+
+  .hr-form-section {
+    margin-top: 6px !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  .hr-form-section-bar {
+    font-size: 10pt !important;
+    font-weight: 700 !important;
+    line-height: 1.25 !important;
+    padding: 3px 6px !important;
+    margin-bottom: 3px !important;
+  }
+
+  .hr-form-table {
+    font-size: 9pt !important;
+    line-height: 1.25 !important;
+  }
+
+  .hr-form-table th,
+  .hr-form-table td {
+    padding: 4px !important;
+    line-height: 1.25 !important;
+  }
+
+  .hr-salary-isolated-box {
+    padding: 4px 6px !important;
+    margin-top: 4px !important;
+  }
+
+  .hr-signatures-section {
+    margin-top: 6px !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  .hr-sig-grid {
+    gap: 6px !important;
+  }
+
+  .hr-sig-box {
+    padding: 6px !important;
+    min-height: 22mm !important;
+    height: 22mm !important;
+  }
+
+  .hr-worker-sig-box {
+    margin-top: 6px !important;
+    padding: 4px 8px !important;
+    min-height: 15mm !important;
+    height: 15mm !important;
+  }
+
+  .hr-worker-sig-line {
+    height: 4.5mm !important;
+  }
+
+  .hr-notes-content {
+    font-size: 9pt !important;
+    line-height: 1.25 !important;
+  }
+
+  .hr-control-footer {
+    margin-top: 6px !important;
+    padding-top: 4px !important;
+    font-size: 7.5pt !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+  }
+
+  .print-blank-line {
+    height: 4mm !important;
+    min-width: 28mm !important;
   }
 }
 
@@ -183,24 +518,24 @@
 .hr-form-section-bar {
   background-color: #14476b;
   color: #ffffff;
-  font-size: 9pt;
+  font-size: 10pt;
   font-weight: 700;
-  padding: 1.2mm 3mm;
+  padding: 3px 6px;
   border-radius: 1.5px;
-  margin-bottom: 1.2mm;
+  margin-bottom: 3px;
 }
 
 .hr-form-table {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 8.5pt;
+  font-size: 9pt;
 }
 
 .hr-form-table th {
   background-color: #f8fafc;
   border: 1px solid #cbd5e1;
-  padding: 1.2mm 2.2mm;
+  padding: 4px;
   text-align: right;
   font-weight: 700;
   color: #1e293b;
@@ -209,7 +544,7 @@
 
 .hr-form-table td {
   border: 1px solid #cbd5e1;
-  padding: 1.2mm 2.2mm;
+  padding: 4px;
   color: #0f172a;
   vertical-align: middle;
 }
@@ -218,15 +553,16 @@
   background-color: #f1f5f9;
   border: 1.5px solid #94a3b8;
   border-radius: 2px;
-  padding: 2mm 3mm;
-  margin-top: 1.5mm;
+  padding: 4px 6px;
+  margin-top: 4px;
 }
 
 .hr-sig-box {
   border: 1px solid #94a3b8;
   border-radius: 2px;
-  padding: 1.8mm 2.5mm;
-  min-height: 15mm;
+  padding: 6px;
+  min-height: 22mm;
+  height: 22mm;
   display: flex;
   flex-direction: column;
   justify-content: space-between;

@@ -31,6 +31,7 @@ interface PrintPreviewModalProps {
 }
 
 const A4_PIXEL_WIDTH = 794; // 210mm at 96dpi
+const A4_PIXEL_HEIGHT = 1123; // 297mm at 96dpi
 
 export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
   db,
@@ -296,11 +297,11 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
           style={{
             transform: `scale(${zoom})`,
             transformOrigin: 'top center',
-            marginBottom: `${Math.max(0, (zoom - 1) * 1123)}px`,
+            marginBottom: `${Math.round((zoom - 1) * A4_PIXEL_HEIGHT)}px`,
           }}
           className="transition-transform duration-150"
         >
-          <div className="shadow-2xl">
+          <div className="w-[210mm] min-h-[297mm] p-[10mm] box-border bg-white shadow-2xl">
             <FormPrintRenderer
               db={db}
               formId={formId}

@@ -27,9 +27,9 @@ export const FormLetterhead: React.FC<FormLetterheadProps> = ({
   const isLeft = lh.logoPosition === 'left';
 
   return (
-    <header className="print-avoid-break mb-2">
+    <header className="hr-print-letterhead print-avoid-break mb-2">
       <div
-        className={`flex gap-4 pb-2 border-b-2 border-[#14476B] ${
+        className={`hr-print-letterhead-top flex gap-4 pb-2 border-b-2 border-[#14476B] ${
           isCenter
             ? 'flex-col items-center text-center'
             : isLeft
@@ -51,40 +51,40 @@ export const FormLetterhead: React.FC<FormLetterheadProps> = ({
                 setImgSrc('./build/icon.png');
               }
             }}
-            className="h-[14mm] w-auto max-w-[44mm] object-contain"
+            className="hr-print-logo h-[14mm] w-auto max-w-[44mm] object-contain"
           />
         </div>
 
         {/* Company Details Block (verbatim required phrasing, LTR isolated for Latin/phones/email) */}
         <div
-          className={`min-w-0 flex-1 text-[9pt] leading-[1.35] text-slate-800 space-y-0.5 ${
+          className={`hr-print-letterhead-details min-w-0 flex-1 text-[9pt] leading-[1.35] text-slate-800 space-y-0.5 ${
             isCenter ? 'text-center' : isLeft ? 'text-right' : 'text-left'
           }`}
         >
           <div
             dir="ltr"
-            className={`ltr-field font-bold text-[10pt] text-[#14476B] ${
+            className={`hr-print-letterhead-name ltr-field font-bold text-[10pt] text-[#14476B] ${
               isCenter ? 'text-center' : isLeft ? 'text-right' : 'text-left'
             }`}
           >
             {safePrintText(lh.nameEn)}
           </div>
-          <div className="font-bold text-[10pt] text-slate-900">
+          <div className="hr-print-letterhead-name font-bold text-[10pt] text-slate-900">
             {safePrintText(lh.nameAr)}
           </div>
           <div
             dir="ltr"
-            className={`ltr-field text-[8pt] text-slate-700 break-words ${
+            className={`hr-print-letterhead-address ltr-field text-[8pt] text-slate-700 break-words ${
               isCenter ? 'text-center' : isLeft ? 'text-right' : 'text-left'
             }`}
           >
             {safePrintText(lh.addressEn)}
           </div>
-          <div className="text-[8pt] text-slate-700 break-words">
+          <div className="hr-print-letterhead-address text-[8pt] text-slate-700 break-words">
             {safePrintText(lh.addressAr)}
           </div>
           <div
-            className={`text-[8pt] text-slate-700 flex flex-wrap items-center gap-x-2 ${
+            className={`hr-print-letterhead-contact text-[8pt] text-slate-700 flex flex-wrap items-center gap-x-2 ${
               isCenter
                 ? 'justify-center'
                 : isLeft
@@ -107,19 +107,19 @@ export const FormLetterhead: React.FC<FormLetterheadProps> = ({
       </div>
 
       {/* Prominent Centered Form Title + Optional English Subtitle & Meta Bar */}
-      <div className="pt-1.5 pb-1 text-center space-y-0.5">
+      <div className="hr-print-letterhead-title pt-1.5 pb-1 text-center space-y-0.5">
         <h1 className="text-[13pt] font-bold text-[#14476B] tracking-normal leading-tight">
           {formTitle}
         </h1>
         {formSubtitleEn && (
           <div
             dir="ltr"
-            className="ltr-field text-[9pt] font-semibold text-slate-600 leading-tight"
+            className="hr-print-letterhead-subtitle ltr-field text-[9pt] font-semibold text-slate-600 leading-tight"
           >
             {formSubtitleEn}
           </div>
         )}
-        {metaBar && <div className="pt-1">{metaBar}</div>}
+        {metaBar && <div className="hr-print-letterhead-meta pt-1">{metaBar}</div>}
       </div>
     </header>
   );
