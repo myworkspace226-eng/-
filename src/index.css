@@ -233,3 +233,17 @@
   background-color: #ffffff;
 }
 
+@keyframes splashFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.splash-screen-enter {
+  animation: splashFadeIn 220ms ease-out both;
+}
+
+

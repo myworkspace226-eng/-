@@ -15,14 +15,18 @@ import {
   LogOut,
   ChevronDown,
   ChevronUp,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import {
+  ApplicationCategory,
   ApplicationRecord,
   AuditLogRecord,
   EmploymentPeriodRecord,
   GenderType,
   MaritalStatusType,
   MilitaryStatusType,
+  PersonMissingInfo,
   PersonRecord,
   PrintexDatabase,
   ReligionType,
@@ -43,7 +47,11 @@ import {
   resolvePersonGender,
 } from '../utils/printFormatters';
 import { storageService } from '../services/storageService';
-import { endPeriod } from '../services/hrOperations';
+import {
+  applyQuickCompletePerson,
+  endPeriod,
+  getPersonMissingFields,
+} from '../services/hrOperations';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
 import { PrintActionBar } from './forms/PrintActionBar';
 import { AR } from '../strings/ar';
@@ -93,6 +101,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   const [filter, setFilter] = useState<PeopleFilter>('all');
   const [genderFilter, setGenderFilter] = useState<'all' | GenderType>('all');
   const [religionFilter, setReligionFilter] = useState<'all' | ReligionType>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | ApplicationCategory>(
+    'all'
+  );
 
   const [editingPerson, setEditingPerson] = useState<PersonRecord | null>(null);
   const [editForm, setEditForm] = useState({
@@ -140,6 +151,27 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     null
   );
   const [activeWorkflowAppId, setActiveWorkflowAppId] = useState<string | null>(null);
+
+  const [quickCompleteTarget, setQuickCompleteTarget] = useState<{
+    person: PersonRecord;
+    missing: PersonMissingInfo;
+  } | null>(null);
+  const [quickForm, setQuickForm] = useState({
+    nationalId: '',
+    passportNumber: '',
+    passportCountry: '',
+    phone: '',
+    address: '',
+    station: '',
+    gender: '' as GenderType | '',
+    religion: '' as ReligionType | '',
+    actualStartDate: '',
+    department: '',
+    jobTitle: '',
+  });
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [isSavingQuick, setIsSavingQuick] = useState(false);
+  const [quickSavedNotice, setQuickSavedNotice] = useState<string | null>(null);
 
   const periodsByPerson = useMemo(() => {
     const map = new Map<string, EmploymentPeriodRecord[]>();
@@ -195,6 +227,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         const personGender = resolvePersonGender(person);
         if (genderFilter !== 'all' && personGender !== genderFilter) return false;
         if (religionFilter !== 'all' && person.religion !== religionFilter) return false;
+        if (
+          categoryFilter !== 'all' &&
+          !personApps.some((a) => a.category === categoryFilter)
+        ) {
+          return false;
+        }
 
         if (!q) return true;
 
@@ -228,13 +266,26 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     filter,
     genderFilter,
     religionFilter,
+    categoryFilter,
     searchQuery,
   ]);
+
+  const missingInfoByPerson = useMemo(() => {
+    const map = new Map<string, PersonMissingInfo>();
+    for (const person of db.people) {
+      map.set(person.id, getPersonMissingFields(db, person));
+    }
+    return map;
+  }, [db]);
 
   const selectedPerson = useMemo(
     () => db.people.find((p) => p.id === selectedPersonId) || null,
     [db.people, selectedPersonId]
   );
+
+  const selectedPersonMissing = selectedPerson
+    ? missingInfoByPerson.get(selectedPerson.id)
+    : undefined;
 
   const selectedPersonPeriods = useMemo(() => {
     if (!selectedPerson) return [];
@@ -548,6 +599,77 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     setPreviewImage({ fileName, dataUrl });
   };
 
+  const openQuickCompleteModal = (person: PersonRecord, missing: PersonMissingInfo) => {
+    const targetPeriod = missing.targetPeriodId
+      ? db.employmentPeriods.find((p) => p.id === missing.targetPeriodId)
+      : undefined;
+    setQuickForm({
+      nationalId: person.nationalId || '',
+      passportNumber: person.passportNumber || '',
+      passportCountry: person.passportCountry || '',
+      phone: person.phone || '',
+      address: person.address || '',
+      station: person.station || '',
+      gender: resolvePersonGender(person) || '',
+      religion: person.religion || '',
+      actualStartDate: targetPeriod?.startDateUnknown
+        ? ''
+        : targetPeriod?.actualStartDate || '',
+      department: targetPeriod?.department || '',
+      jobTitle: targetPeriod?.jobTitle || '',
+    });
+    setQuickError(null);
+    setQuickSavedNotice(null);
+    setQuickCompleteTarget({ person, missing });
+  };
+
+  const handleSaveQuickComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickCompleteTarget || isReadOnly) return;
+
+    setQuickError(null);
+    setIsSavingQuick(true);
+    try {
+      const { person, missing } = quickCompleteTarget;
+      const keys = new Set(missing.missingKeys);
+      const nextDb = applyQuickCompletePerson(db, {
+        personId: person.id,
+        nationalId:
+          keys.has('identity') && person.nationalityType === 'egyptian'
+            ? quickForm.nationalId
+            : undefined,
+        passportNumber:
+          keys.has('identity') && person.nationalityType === 'foreign'
+            ? quickForm.passportNumber
+            : undefined,
+        passportCountry:
+          keys.has('identity') && person.nationalityType === 'foreign'
+            ? quickForm.passportCountry
+            : undefined,
+        phone: keys.has('phone') ? quickForm.phone : undefined,
+        address: keys.has('address') ? quickForm.address : undefined,
+        station: keys.has('station') ? quickForm.station : undefined,
+        gender: keys.has('gender') && quickForm.gender ? quickForm.gender : undefined,
+        religion:
+          keys.has('religion') && quickForm.religion ? quickForm.religion : undefined,
+        targetPeriodId: missing.targetPeriodId,
+        actualStartDate: keys.has('startDate') ? quickForm.actualStartDate : undefined,
+        department: keys.has('department') ? quickForm.department : undefined,
+        jobTitle: keys.has('jobTitle') ? quickForm.jobTitle : undefined,
+      });
+
+      await onCommitDatabase(nextDb);
+      setQuickCompleteTarget(null);
+      setQuickSavedNotice(AR.people.profile.quickCompleteSaved);
+    } catch (err) {
+      setQuickError(
+        err instanceof Error ? err.message : AR.people.profile.editModal.saveError
+      );
+    } finally {
+      setIsSavingQuick(false);
+    }
+  };
+
   if (selectedPerson) {
     return (
       <div className="space-y-4 max-w-6xl">
@@ -566,6 +688,18 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
 
           {!isReadOnly && (
             <div className="flex flex-wrap items-center gap-2">
+              {selectedPersonMissing?.isMissing && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openQuickCompleteModal(selectedPerson, selectedPersonMissing)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-amber-100 border border-amber-300 rounded hover:bg-amber-200 transition-colors"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-800" />
+                  <span>{AR.people.profile.quickCompleteButton}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => openEditPersonModal(selectedPerson)}
@@ -620,6 +754,13 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
           )}
         </div>
 
+        {quickSavedNotice && (
+          <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded flex items-center gap-2 text-xs text-emerald-900">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{quickSavedNotice}</span>
+          </div>
+        )}
+
         {selectedPerson.isBannedFromRehire && (
           <div className="p-3 bg-red-50 border border-red-300 rounded-md flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
@@ -639,13 +780,21 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         <section className="bg-white border border-slate-200 rounded-md p-4">
           <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold text-slate-900">
                   {selectedPerson.fullNameAr}
                 </h2>
                 {selectedPerson.isQuickExitRecord && (
                   <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
                     {AR.people.table.quickExitBadge}
+                  </span>
+                )}
+                {selectedPersonMissing?.isMissing && (
+                  <span
+                    title={`${AR.people.table.missingTooltipPrefix} ${selectedPersonMissing.missingLabels.join('، ')}`}
+                    className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300 rounded"
+                  >
+                    {AR.people.table.missingDataBadge}
                   </span>
                 )}
               </div>
@@ -1593,6 +1742,289 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
           </div>
         )}
 
+        {/* Quick Complete Missing Fields Modal */}
+        {quickCompleteTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-xl max-h-[90vh] flex flex-col bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {AR.people.profile.quickCompleteTitle} —{' '}
+                    {quickCompleteTarget.person.fullNameAr}
+                  </h3>
+                  <p className="text-[11px] text-amber-900 mt-0.5">
+                    {AR.people.profile.quickCompleteHint}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuickCompleteTarget(null)}
+                  className="p-1 text-slate-500 hover:text-slate-900"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleSaveQuickComplete}
+                className="p-5 space-y-3.5 overflow-y-auto"
+              >
+                {quickCompleteTarget.missing.missingKeys.length === 0 ? (
+                  <p className="text-xs text-slate-600">
+                    {AR.people.profile.quickCompleteEmpty}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {quickCompleteTarget.missing.missingKeys.includes('identity') &&
+                      (quickCompleteTarget.person.nationalityType === 'egyptian' ? (
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            {AR.hiring.nationalIdLabel}
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={14}
+                            value={quickForm.nationalId}
+                            onChange={(e) =>
+                              setQuickForm({ ...quickForm, nationalId: e.target.value })
+                            }
+                            placeholder={AR.hiring.nationalIdPlaceholder}
+                            className="w-full px-3 py-1.5 text-sm font-mono tabular-nums ltr-field text-right border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                          />
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              {AR.hiring.passportNumberLabel}
+                            </label>
+                            <input
+                              type="text"
+                              value={quickForm.passportNumber}
+                              onChange={(e) =>
+                                setQuickForm({
+                                  ...quickForm,
+                                  passportNumber: e.target.value,
+                                })
+                              }
+                              className="w-full px-3 py-1.5 text-sm font-mono ltr-field text-right border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              {AR.hiring.passportCountryLabel}
+                            </label>
+                            <input
+                              type="text"
+                              value={quickForm.passportCountry}
+                              onChange={(e) =>
+                                setQuickForm({
+                                  ...quickForm,
+                                  passportCountry: e.target.value,
+                                })
+                              }
+                              className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                            />
+                          </div>
+                        </>
+                      ))}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('phone') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.hiring.phoneLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={quickForm.phone}
+                          onChange={(e) =>
+                            setQuickForm({ ...quickForm, phone: e.target.value })
+                          }
+                          placeholder={AR.hiring.phonePlaceholder}
+                          className="w-full px-3 py-1.5 text-sm tabular-nums ltr-field text-right border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        />
+                      </div>
+                    )}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('station') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.hiring.stationLabel}
+                        </label>
+                        <select
+                          value={quickForm.station}
+                          onChange={(e) =>
+                            setQuickForm({ ...quickForm, station: e.target.value })
+                          }
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        >
+                          <option value="">{AR.hiring.stationSelectDefault}</option>
+                          {db.settings.stations.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('address') && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.hiring.addressLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={quickForm.address}
+                          onChange={(e) =>
+                            setQuickForm({ ...quickForm, address: e.target.value })
+                          }
+                          placeholder={AR.hiring.addressPlaceholder}
+                          className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        />
+                      </div>
+                    )}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('gender') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.hiring.genderLabel}
+                        </label>
+                        <select
+                          value={quickForm.gender}
+                          onChange={(e) =>
+                            setQuickForm({
+                              ...quickForm,
+                              gender: e.target.value as GenderType | '',
+                            })
+                          }
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        >
+                          <option value="">{AR.hiring.genderSelectDefault}</option>
+                          {AR.hiring.genderOptions.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('religion') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.hiring.religionLabel}
+                        </label>
+                        <select
+                          value={quickForm.religion}
+                          onChange={(e) =>
+                            setQuickForm({
+                              ...quickForm,
+                              religion: e.target.value as ReligionType | '',
+                            })
+                          }
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        >
+                          <option value="">{AR.hiring.religionSelectDefault}</option>
+                          {AR.hiring.religionOptions.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('startDate') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.people.profile.quickCompleteStartDateLabel}
+                        </label>
+                        <input
+                          type="date"
+                          value={quickForm.actualStartDate}
+                          onChange={(e) =>
+                            setQuickForm({
+                              ...quickForm,
+                              actualStartDate: e.target.value,
+                            })
+                          }
+                          className="w-full px-3 py-1.5 text-sm tabular-nums border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        />
+                      </div>
+                    )}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('department') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.people.profile.quickCompleteDeptLabel}
+                        </label>
+                        <select
+                          value={quickForm.department}
+                          onChange={(e) =>
+                            setQuickForm({ ...quickForm, department: e.target.value })
+                          }
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        >
+                          <option value="">{AR.workflow.departmentSelectDefault}</option>
+                          {db.settings.departments.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {quickCompleteTarget.missing.missingKeys.includes('jobTitle') && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {AR.people.profile.quickCompleteJobLabel}
+                        </label>
+                        <select
+                          value={quickForm.jobTitle}
+                          onChange={(e) =>
+                            setQuickForm({ ...quickForm, jobTitle: e.target.value })
+                          }
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                        >
+                          <option value="">{AR.workflow.jobTitleSelectDefault}</option>
+                          {db.settings.jobTitles.map((j) => (
+                            <option key={j} value={j}>
+                              {j}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {quickError && (
+                  <p className="text-xs font-semibold text-red-700">{quickError}</p>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setQuickCompleteTarget(null)}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded"
+                  >
+                    {AR.common.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingQuick}
+                    className="px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded disabled:opacity-50"
+                  >
+                    {isSavingQuick ? AR.common.saving : AR.common.saveChanges}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* Attachment Preview */}
         {previewImage && (
           <div
@@ -1683,42 +2115,67 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
-              <span>{AR.people.filters.genderLabel}</span>
-              <select
-                value={genderFilter}
-                onChange={(e) =>
-                  setGenderFilter(e.target.value as 'all' | GenderType)
-                }
-                className="px-2.5 py-1 bg-white border border-slate-300 rounded text-slate-800 focus:outline-none focus:border-[#14476B]"
-              >
-                <option value="all">{AR.people.filters.genderAll}</option>
-                {AR.hiring.genderOptions.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {/* Quick filter chips: Religion, Gender, Category */}
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-slate-600 font-semibold ml-1">
+                {AR.people.filters.religionLabel}
+              </span>
+              {(['all', ...AR.hiring.religionOptions] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setReligionFilter(r)}
+                  className={`px-2 py-0.5 rounded border transition-colors ${
+                    religionFilter === r
+                      ? 'bg-[#14476B] text-white border-[#14476B] font-semibold'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {r === 'all' ? AR.people.filters.religionAll : r}
+                </button>
+              ))}
+            </div>
 
-            <label className="inline-flex items-center gap-1.5 text-slate-600 font-medium">
-              <span>{AR.people.filters.religionLabel}</span>
-              <select
-                value={religionFilter}
-                onChange={(e) =>
-                  setReligionFilter(e.target.value as 'all' | ReligionType)
-                }
-                className="px-2.5 py-1 bg-white border border-slate-300 rounded text-slate-800 focus:outline-none focus:border-[#14476B]"
-              >
-                <option value="all">{AR.people.filters.religionAll}</option>
-                {AR.hiring.religionOptions.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-slate-600 font-semibold ml-1">
+                {AR.people.filters.genderLabel}
+              </span>
+              {(['all', ...AR.hiring.genderOptions] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setGenderFilter(g)}
+                  className={`px-2 py-0.5 rounded border transition-colors ${
+                    genderFilter === g
+                      ? 'bg-[#14476B] text-white border-[#14476B] font-semibold'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {g === 'all' ? AR.people.filters.genderAll : g}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-slate-600 font-semibold ml-1">
+                {AR.people.filters.categoryLabel}
+              </span>
+              {(['all', ...AR.hiring.categoryOptions] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`px-2 py-0.5 rounded border transition-colors ${
+                    categoryFilter === cat
+                      ? 'bg-[#14476B] text-white border-[#14476B] font-semibold'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {cat === 'all' ? AR.people.filters.categoryAll : cat}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>
@@ -1773,6 +2230,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   const latestApp = [...personApps].sort((a, b) =>
                     (b.registrationDate || '').localeCompare(a.registrationDate || '')
                   )[0];
+                  const rowMissing = missingInfoByPerson.get(person.id);
 
                   return (
                     <tr
@@ -1839,6 +2297,14 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           ) : (
                             <span className="px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded">
                               {AR.people.table.statusRegistered}
+                            </span>
+                          )}
+                          {rowMissing?.isMissing && (
+                            <span
+                              title={`${AR.people.table.missingTooltipPrefix} ${rowMissing.missingLabels.join('، ')}`}
+                              className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-300 rounded"
+                            >
+                              {AR.people.table.missingDataBadge}
                             </span>
                           )}
                           {person.isBannedFromRehire && (

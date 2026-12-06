@@ -8,14 +8,23 @@ import {
   HardDrive,
   AlertTriangle,
   Lock,
+  BarChart3,
 } from 'lucide-react';
-import { FormId, PrintexDatabase, StorageInfo } from './types/hr';
+import {
+  FormId,
+  LoadDatabaseResult,
+  PrintexDatabase,
+  StorageInfo,
+} from './types/hr';
 import { storageService } from './services/storageService';
+import { backupService } from './services/backupService';
 import { NewHiringScreen } from './components/NewHiringScreen';
 import { PeopleScreen } from './components/PeopleScreen';
 import { ExitScreen } from './components/ExitScreen';
+import { ReportsScreen } from './components/ReportsScreen';
 import { AuditLogScreen } from './components/AuditLogScreen';
 import { SettingsScreen } from './components/SettingsScreen';
+import { SplashScreen } from './components/SplashScreen';
 import { FormPrintRenderer } from './components/forms/FormPrintRenderer';
 import { AR } from './strings/ar';
 
@@ -23,6 +32,7 @@ type ActiveScreen =
   | 'new-hiring'
   | 'people'
   | 'exit'
+  | 'reports'
   | 'audit-log'
   | 'settings';
 
@@ -51,6 +61,9 @@ export default function App() {
     formId: FormId;
     recordId: string;
   } | null>(() => parsePrintHash(window.location.hash));
+  const [showSplash, setShowSplash] = useState<boolean>(
+    () => !parsePrintHash(window.location.hash)
+  );
 
   useEffect(() => {
     const onHashChange = () => {
@@ -64,11 +77,34 @@ export default function App() {
     let mounted = true;
     storageService
       .loadDatabase()
-      .then((res) => {
+      .then(async (res) => {
         if (!mounted) return;
         setDb(res.database);
         setStorageInfo(res.info);
         setRecoveredFromBackup(res.recoveredFromBackup);
+
+        // Run silent daily auto-backup on startup when enabled and writable
+        if (
+          res.info.isElectron &&
+          !res.info.isReadOnlyMode &&
+          res.database.settings.autoBackupEnabled &&
+          res.database.settings.autoBackupFolderPath
+        ) {
+          try {
+            const autoRes = await backupService.runAutoDailyBackup({
+              targetFolderPath: res.database.settings.autoBackupFolderPath,
+            });
+            if (mounted && autoRes.ran && autoRes.backupDate) {
+              const refreshed = await storageService.loadDatabase();
+              if (mounted) {
+                setDb(refreshed.database);
+                setStorageInfo(refreshed.info);
+              }
+            }
+          } catch {
+            // Do not block app startup if auto-backup destination is temporarily unavailable
+          }
+        }
       })
       .catch((err) => {
         if (!mounted) return;
@@ -91,37 +127,43 @@ export default function App() {
     setStorageInfo(result.info);
   };
 
+  const handleDatabaseStateUpdated = (res: LoadDatabaseResult) => {
+    setDb(res.database);
+    setStorageInfo(res.info);
+    setRecoveredFromBackup(res.recoveredFromBackup);
+  };
+
   const handleOpenPersonProfile = (personId: string) => {
     setSelectedPersonId(personId);
     setActiveScreen('people');
   };
 
-  if (loadError) {
-    return (
-      <div
-        data-print-error={printRoute ? 'true' : undefined}
-        data-error-message={printRoute ? loadError : undefined}
-        className="min-h-screen flex items-center justify-center bg-[#F1F5F9] p-6"
-      >
-        <div className="max-w-lg w-full bg-white border border-red-200 rounded-md p-5 space-y-2.5">
-          <h1 className="text-base font-bold text-red-900">
-            {AR.app.loadErrorTitle}
-          </h1>
-          <p className="text-xs text-red-800">{loadError}</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!db || !storageInfo) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-sm text-slate-600">
-        {AR.app.loading}
-      </div>
-    );
-  }
-
   if (printRoute) {
+    if (loadError) {
+      return (
+        <div
+          data-print-error="true"
+          data-error-message={loadError}
+          className="min-h-screen flex items-center justify-center bg-[#F1F5F9] p-6"
+        >
+          <div className="max-w-lg w-full bg-white border border-red-200 rounded-md p-5 space-y-2.5">
+            <h1 className="text-base font-bold text-red-900">
+              {AR.app.loadErrorTitle}
+            </h1>
+            <p className="text-xs text-red-800">{loadError}</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (!db || !storageInfo) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-sm text-slate-600">
+          {AR.app.loading}
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-white">
         <FormPrintRenderer
@@ -133,12 +175,14 @@ export default function App() {
     );
   }
 
-  const activePeriodsCount = db.employmentPeriods.filter(
-    (p) => !p.archived && p.status === 'نشط'
-  ).length;
-  const openApplicationsCount = db.applications.filter(
-    (a) => !a.archived && (a.status === 'جديد' || a.status === 'معتمد')
-  ).length;
+  const activePeriodsCount = db
+    ? db.employmentPeriods.filter((p) => !p.archived && p.status === 'نشط').length
+    : 0;
+  const openApplicationsCount = db
+    ? db.applications.filter(
+        (a) => !a.archived && (a.status === 'جديد' || a.status === 'معتمد')
+      ).length
+    : 0;
 
   const getHeaderTitle = () => {
     switch (activeScreen) {
@@ -150,6 +194,8 @@ export default function App() {
           : AR.app.headers.peopleList;
       case 'exit':
         return AR.app.headers.exit;
+      case 'reports':
+        return AR.app.headers.reports;
       case 'audit-log':
         return AR.app.headers.auditLog;
       case 'settings':
@@ -158,7 +204,24 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F1F5F9] text-slate-900">
+    <>
+      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
+
+      {loadError ? (
+        <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] p-6">
+          <div className="max-w-lg w-full bg-white border border-red-200 rounded-md p-5 space-y-2.5">
+            <h1 className="text-base font-bold text-red-900">
+              {AR.app.loadErrorTitle}
+            </h1>
+            <p className="text-xs text-red-800">{loadError}</p>
+          </div>
+        </div>
+      ) : !db || !storageInfo ? (
+        <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-sm text-slate-600">
+          {AR.app.loading}
+        </div>
+      ) : (
+        <div className="min-h-screen flex bg-[#F1F5F9] text-slate-900">
       {/* Right Sidebar (RTL) */}
       <aside className="w-60 shrink-0 bg-white border-l border-slate-200 flex flex-col justify-between">
         <div>
@@ -221,6 +284,19 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setActiveScreen('reports')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                activeScreen === 'reports'
+                  ? 'bg-[#14476B] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span>{AR.app.nav.reports}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveScreen('audit-log')}
               className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
                 activeScreen === 'audit-log'
@@ -247,8 +323,8 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Storage Status Footer */}
-        <div className="p-3.5 border-t border-slate-200 bg-slate-50 space-y-1.5 text-xs">
+        {/* Storage Status Footer (no raw path shown in sidebar) */}
+        <div className="p-3.5 border-t border-slate-200 bg-slate-50 text-xs">
           <div className="flex items-center gap-1.5 font-semibold text-slate-800">
             <HardDrive className="w-3.5 h-3.5 text-[#14476B] shrink-0" />
             <span>
@@ -257,14 +333,6 @@ export default function App() {
                 : AR.app.storage.previewLabel}
             </span>
           </div>
-          {storageInfo.isElectron && (
-            <div
-              className="ltr-field text-right truncate text-[11px] text-slate-500"
-              title={storageInfo.dataFolderPath}
-            >
-              {storageInfo.dataFolderPath}
-            </div>
-          )}
         </div>
       </aside>
 
@@ -338,16 +406,27 @@ export default function App() {
               onCommitDatabase={handleCommitDatabase}
             />
           )}
+          {activeScreen === 'reports' && (
+            <ReportsScreen
+              db={db}
+              onOpenPersonProfile={handleOpenPersonProfile}
+            />
+          )}
           {activeScreen === 'audit-log' && <AuditLogScreen db={db} />}
           {activeScreen === 'settings' && (
             <SettingsScreen
               db={db}
+              storageInfo={storageInfo}
               isReadOnly={storageInfo.isReadOnlyMode}
               onCommitDatabase={handleCommitDatabase}
+              onDatabaseStateUpdated={handleDatabaseStateUpdated}
+              onStorageInfoUpdated={setStorageInfo}
             />
           )}
         </main>
       </div>
     </div>
+      )}
+    </>
   );
 }

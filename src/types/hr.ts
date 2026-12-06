@@ -168,6 +168,7 @@ export type PrintActionResult =
 
 export interface AppSettings {
   initialHeadcount: number;
+  headcountBaseDate?: string; // YYYY-MM-DD تاريخ الأساس لحساب الدوران
   highestPayrollCode: number;
   departments: string[];
   jobTitles: string[];
@@ -197,6 +198,9 @@ export interface StorageInfo {
   dataFolderPath: string;
   dataFilePath: string;
   isReadOnlyMode: boolean;
+  isHijackedPath?: boolean;
+  hijackedReason?: string;
+  lastBackupFolderPath?: string;
 }
 
 export interface LoadDatabaseResult {
@@ -204,3 +208,224 @@ export interface LoadDatabaseResult {
   recoveredFromBackup: boolean;
   info: StorageInfo;
 }
+
+export interface DatabaseCounts {
+  people: number;
+  applications: number;
+  employmentPeriods: number;
+  auditLogs: number;
+}
+
+export interface BackupCreateResult {
+  filePath: string;
+  fileName: string;
+  counts: DatabaseCounts;
+  attachmentCount: number;
+  sizeBytes: number;
+}
+
+export interface BackupInspectionResult {
+  valid: boolean;
+  zipFilePath: string;
+  exportedAt?: string;
+  counts: DatabaseCounts;
+  attachmentCount: number;
+  error?: string;
+}
+
+export interface RestoreBackupResult extends LoadDatabaseResult {
+  safetyBackupPath: string;
+}
+
+export interface MoveDataFolderResult {
+  info: StorageInfo;
+  previousFolderPath: string;
+  counts: DatabaseCounts;
+  attachmentCount: number;
+  oldFolderNote: string;
+}
+
+export interface WipeDataResult {
+  loadResult: LoadDatabaseResult;
+  wipedAt: string;
+}
+
+export interface AutoBackupResult {
+  ran: boolean;
+  filePath?: string;
+  deletedCount?: number;
+  keptCount?: number;
+  backupDate?: string;
+  skippedReason?: string;
+}
+
+export type ImportRowStatus = 'valid' | 'duplicate' | 'error';
+export type ImportDuplicateAction = 'ignore' | 'new_period';
+
+export interface ParsedImportWorkerRow {
+  rowNumber: number;
+  status: ImportRowStatus;
+  errors: string[];
+  warnings: string[];
+  duplicateReason?: string;
+  matchedPersonId?: string;
+  matchedPersonName?: string;
+  canImportAsNewPeriod: boolean;
+  defaultDuplicateAction: ImportDuplicateAction;
+  rawDateValue?: string;
+  fullNameAr: string;
+  fullNameEn: string;
+  employeeCode: number | null;
+  nationalityType: NationalityType;
+  nationalId?: string;
+  passportNumber?: string;
+  passportCountry?: string;
+  birthDate?: string;
+  gender?: GenderType;
+  department: string;
+  jobTitle: string;
+  category?: ApplicationCategory;
+  actualStartDate: string;
+  startDateUnknown: boolean;
+  phone: string;
+  address: string;
+  station: string;
+  educationLevel?: string;
+  religion?: ReligionType;
+  maritalStatus?: MaritalStatusType;
+  militaryStatus?: MilitaryStatusType;
+}
+
+export interface ImportParseSummary {
+  totalRows: number;
+  validCount: number;
+  duplicateCount: number;
+  errorCount: number;
+  sanitizedFormulaCount: number;
+}
+
+export interface ImportParseResult {
+  ok: boolean;
+  canceled?: boolean;
+  filePath?: string;
+  fileName?: string;
+  error?: string;
+  summary?: ImportParseSummary;
+  rows?: ParsedImportWorkerRow[];
+}
+
+export interface ImportTemplateResult {
+  status: 'saved' | 'canceled' | 'error';
+  filePath?: string;
+  message?: string;
+}
+
+export interface ImportCommitRowDecision {
+  rowNumber: number;
+  duplicateAction?: ImportDuplicateAction;
+}
+
+export interface ImportCommitResult {
+  ok: boolean;
+  importedCount: number;
+  ignoredCount: number;
+  safetyBackupPath: string;
+  totalActiveAfter: number;
+  suggestedInitialHeadcount: number;
+  suggestedBaseDate: string;
+  loadResult: LoadDatabaseResult;
+}
+
+export type MissingFieldKey =
+  | 'identity'
+  | 'phone'
+  | 'address'
+  | 'station'
+  | 'gender'
+  | 'religion'
+  | 'startDate'
+  | 'department'
+  | 'jobTitle';
+
+export interface PersonMissingInfo {
+  isMissing: boolean;
+  missingKeys: MissingFieldKey[];
+  missingLabels: string[];
+  targetPeriodId?: string;
+}
+
+export interface MissingFilesReportRow {
+  personId: string;
+  employeeCode?: number;
+  fullNameAr: string;
+  identityDisplay: string;
+  department: string;
+  jobTitle: string;
+  missingCount: number;
+  missingLabels: string[];
+  missingSummary: string;
+  hasActivePeriod: boolean;
+}
+
+export type ChartGranularity = 'month' | 'quarter' | 'year';
+
+export interface ChartBarPoint {
+  key: string;
+  label: string;
+  value: number;
+  secondaryValue?: number;
+  colorTone?: 'navy' | 'green' | 'amber' | 'red';
+  subLabel?: string;
+}
+
+export interface ReportPrintKpi {
+  label: string;
+  value: string | number;
+  tone?: 'default' | 'navy' | 'green' | 'amber' | 'red';
+}
+
+export interface ReportPrintTableSection {
+  sectionTitle?: string;
+  sectionCountLabel?: string;
+  headers: string[];
+  rows: Array<{
+    cells: Array<{
+      text: string;
+      badgeTone?: 'green' | 'red' | 'amber' | 'navy' | 'gray';
+      ltr?: boolean;
+      mono?: boolean;
+      bold?: boolean;
+    }>;
+  }>;
+}
+
+export type ReportFooterMode = 'approvals' | 'internalOnly' | 'standard';
+
+export interface ReportPrintChartPayload {
+  kind: 'horizontal-bars' | 'vertical-bars' | 'turnover-bars';
+  title: string;
+  granularityNote?: string;
+  thresholdPercent?: number;
+  thresholdLabel?: string;
+  points: ChartBarPoint[];
+}
+
+export interface ReportPrintPayload {
+  reportKey: string;
+  title: string;
+  fromDate: string;
+  toDate: string;
+  generatedAt: string;
+  filterSummary: string;
+  letterhead: LetterheadSettings;
+  notices: string[];
+  kpis: ReportPrintKpi[];
+  chart?: ReportPrintChartPayload;
+  formulaText?: string;
+  tables: ReportPrintTableSection[];
+  emptyMessage?: string;
+  footerMode: ReportFooterMode;
+  suggestedFileName: string;
+}
+
+

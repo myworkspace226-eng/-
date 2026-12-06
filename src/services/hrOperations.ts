@@ -3,14 +3,34 @@ import {
   ApplicationRecord,
   ApplicationStatus,
   AuditLogRecord,
+  ChartBarPoint,
+  ChartGranularity,
   EmploymentPeriodRecord,
   FormId,
+  GenderType,
+  MilitaryStatusType,
+  MissingFieldKey,
+  MissingFilesReportRow,
+  PersonMissingInfo,
   PersonRecord,
   PracticalTestStatus,
   PrintexDatabase,
+  ReligionType,
+  ReportPrintChartPayload,
 } from '../types/hr';
-import { generateId } from '../utils/validation';
-import { getFormPrintMeta } from '../utils/printFormatters';
+import {
+  generateId,
+  parseEgyptianNationalId,
+  validatePassport,
+  validatePhone,
+} from '../utils/validation';
+import {
+  DEFAULT_LETTERHEAD,
+  deriveGenderFromEgyptianId,
+  getFormPrintMeta,
+  isMilitaryRequired,
+  resolvePersonGender,
+} from '../utils/printFormatters';
 import { AR } from '../strings/ar';
 
 function buildAuditEntry(
@@ -646,3 +666,1234 @@ export function recordFormPrintAudit(
     auditLogs: [...db.auditLogs, entry],
   };
 }
+
+export interface ReportFilterQuery {
+  fromDate: string;
+  toDate: string;
+  religion: 'all' | string;
+  gender: 'all' | string;
+  category: 'all' | string;
+  department: 'all' | string;
+  station: 'all' | string;
+  nationality: 'all' | 'egyptian' | 'foreign';
+  returning: 'all' | 'returning' | 'new';
+}
+
+export interface NewHireReportRow {
+  periodId: string;
+  personId: string;
+  employeeCode: number;
+  fullNameAr: string;
+  identityDisplay: string;
+  actualStartDate: string;
+  department: string;
+  jobTitle: string;
+  category: string;
+  station: string;
+  religion: string;
+  gender: string;
+  nationalityLabel: string;
+  isReturning: boolean;
+}
+
+export interface LeaverReportRow {
+  periodId: string;
+  personId: string;
+  employeeCode: number;
+  fullNameAr: string;
+  identityDisplay: string;
+  endDate: string;
+  exitReason: string;
+  exitNote: string;
+  department: string;
+  jobTitle: string;
+  category: string;
+  station: string;
+  religion: string;
+  gender: string;
+}
+
+export interface LeaversByReasonGroup {
+  reason: string;
+  count: number;
+  percentage: number;
+  rows: LeaverReportRow[];
+}
+
+export interface TurnoverSummary {
+  initialHeadcount: number;
+  baseDate: string;
+  hasBaseDate: boolean;
+  rangeStartsBeforeBaseDate: boolean;
+  startCount: number;
+  hiresInRange: number;
+  leaversInRange: number;
+  endCount: number;
+  averageCount: number;
+  turnoverRatePercent: number;
+}
+
+export interface MultiPeriodWorkerRow {
+  personId: string;
+  fullNameAr: string;
+  identityDisplay: string;
+  periodsCount: number;
+  employeeCodes: number[];
+  codesLabel: string;
+  hasActivePeriod: boolean;
+  latestStartDate: string;
+  department: string;
+  station: string;
+  religion: string;
+  gender: string;
+}
+
+export interface MissingSalaryRow {
+  applicationId: string;
+  applicationNumber: string;
+  personId: string;
+  fullNameAr: string;
+  identityDisplay: string;
+  status: ApplicationStatus;
+  employeeCode?: number;
+  department: string;
+  jobTitle: string;
+  category: string;
+  approvalDate: string;
+  actualStartDate: string;
+}
+
+export interface ReligionGroupRow {
+  religion: string;
+  count: number;
+  percentage: number;
+  hires: NewHireReportRow[];
+}
+
+export interface ComputedReportsBundle {
+  newHires: NewHireReportRow[];
+  returningHiresCount: number;
+  leavers: LeaverReportRow[];
+  leaversByReason: LeaversByReasonGroup[];
+  turnover: TurnoverSummary;
+  workedMoreThanOnce: MultiPeriodWorkerRow[];
+  missingSalary: MissingSalaryRow[];
+  hiresByReligion: ReligionGroupRow[];
+}
+
+function deriveGenderSimple(person: PersonRecord | undefined): string {
+  if (!person) return '';
+  if (person.nationalityType === 'egyptian') {
+    const id = String(person.nationalId || '').trim();
+    if (/^\d{14}$/.test(id)) {
+      return Number(id.charAt(12)) % 2 === 1 ? 'ذكر' : 'أنثى';
+    }
+  }
+  return person.gender || '';
+}
+
+function formatPersonIdentityText(person: PersonRecord | undefined): string {
+  if (!person) return '—';
+  if (person.isQuickExitRecord && !person.nationalId && !person.passportNumber) {
+    return 'خروج سريع (دون رقم قومي)';
+  }
+  if (person.nationalityType === 'egyptian') {
+    return person.nationalId || '—';
+  }
+  const pass = person.passportNumber || '—';
+  return person.passportCountry ? `${pass} (${person.passportCountry})` : pass;
+}
+
+export function computeReportsData(
+  db: PrintexDatabase,
+  query: ReportFilterQuery
+): ComputedReportsBundle {
+  const fromDate = (query.fromDate || '').trim();
+  const toDate = (query.toDate || '').trim();
+
+  const peopleMap = new Map<string, PersonRecord>();
+  for (const person of db.people) {
+    peopleMap.set(person.id, person);
+  }
+
+  const appsMap = new Map<string, ApplicationRecord>();
+  for (const app of db.applications) {
+    appsMap.set(app.id, app);
+  }
+
+  // Group non-archived periods per person chronologically to know who returned & total period count
+  const sortedPeriodsByPerson = new Map<string, EmploymentPeriodRecord[]>();
+  for (const period of db.employmentPeriods) {
+    if (period.archived) continue;
+    const list = sortedPeriodsByPerson.get(period.personId) || [];
+    list.push(period);
+    sortedPeriodsByPerson.set(period.personId, list);
+  }
+
+  const periodIndexMap = new Map<string, number>();
+  for (const [personId, list] of sortedPeriodsByPerson.entries()) {
+    const sorted = [...list].sort((a, b) => {
+      const dateCmp = (a.actualStartDate || '').localeCompare(
+        b.actualStartDate || ''
+      );
+      if (dateCmp !== 0) return dateCmp;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+    sortedPeriodsByPerson.set(personId, sorted);
+    sorted.forEach((p, idx) => periodIndexMap.set(p.id, idx));
+  }
+
+  // Track non-archived apps per person to infer latest category if needed
+  const appsByPerson = new Map<string, ApplicationRecord[]>();
+  for (const app of db.applications) {
+    if (app.archived) continue;
+    const list = appsByPerson.get(app.personId) || [];
+    list.push(app);
+    appsByPerson.set(app.personId, list);
+  }
+
+  const matchesDemographicFilters = (input: {
+    person?: PersonRecord;
+    department?: string;
+    station?: string;
+    category?: string;
+    isReturning: boolean;
+  }): boolean => {
+    const person = input.person;
+    if (query.religion !== 'all') {
+      if ((person?.religion || '') !== query.religion) return false;
+    }
+    if (query.gender !== 'all') {
+      if (deriveGenderSimple(person) !== query.gender) return false;
+    }
+    if (query.category !== 'all') {
+      if ((input.category || '') !== query.category) return false;
+    }
+    if (query.department !== 'all') {
+      if ((input.department || '') !== query.department) return false;
+    }
+    if (query.station !== 'all') {
+      if ((input.station || '') !== query.station) return false;
+    }
+    if (query.nationality !== 'all') {
+      if ((person?.nationalityType || '') !== query.nationality) return false;
+    }
+    if (query.returning === 'returning' && !input.isReturning) return false;
+    if (query.returning === 'new' && input.isReturning) return false;
+    return true;
+  };
+
+  // Report أ: New hires within [fromDate, toDate]
+  const newHires: NewHireReportRow[] = [];
+  for (const period of db.employmentPeriods) {
+    if (period.archived || period.isQuickExitRecord || period.startDateUnknown) {
+      continue;
+    }
+    const startDate = (period.actualStartDate || '').trim();
+    if (!startDate) continue;
+    if (fromDate && startDate < fromDate) continue;
+    if (toDate && startDate > toDate) continue;
+
+    const person = peopleMap.get(period.personId);
+    if (person?.archived) continue;
+    const linkedApp = period.applicationId
+      ? appsMap.get(period.applicationId)
+      : undefined;
+
+    const personPeriods = sortedPeriodsByPerson.get(period.personId) || [];
+    const orderIdx = periodIndexMap.get(period.id) ?? 0;
+    const isReturning = orderIdx > 0 || personPeriods.length > 1 && Boolean(person?.isQuickExitRecord);
+
+    const department = period.department || linkedApp?.department || '';
+    const jobTitle = period.jobTitle || linkedApp?.jobTitle || '';
+    const category = linkedApp?.category || '';
+    const station = linkedApp?.stationAtApplication || person?.station || '';
+    const gender = deriveGenderSimple(person);
+    const religion = person?.religion || '';
+
+    if (
+      !matchesDemographicFilters({
+        person,
+        department,
+        station,
+        category,
+        isReturning,
+      })
+    ) {
+      continue;
+    }
+
+    newHires.push({
+      periodId: period.id,
+      personId: period.personId,
+      employeeCode: period.employeeCode,
+      fullNameAr: person?.fullNameAr || '—',
+      identityDisplay: formatPersonIdentityText(person),
+      actualStartDate: startDate,
+      department,
+      jobTitle,
+      category,
+      station,
+      religion,
+      gender,
+      nationalityLabel:
+        person?.nationalityType === 'foreign' ? 'أجنبي' : 'مصري',
+      isReturning,
+    });
+  }
+
+  newHires.sort((a, b) => {
+    const d = b.actualStartDate.localeCompare(a.actualStartDate);
+    return d !== 0 ? d : b.employeeCode - a.employeeCode;
+  });
+
+  // Report ب: Leavers within [fromDate, toDate] grouped by reason
+  const leavers: LeaverReportRow[] = [];
+  for (const period of db.employmentPeriods) {
+    if (period.archived || period.status !== 'منتهي') continue;
+    const endDate = (period.endDate || '').trim();
+    if (!endDate) continue;
+    if (fromDate && endDate < fromDate) continue;
+    if (toDate && endDate > toDate) continue;
+
+    const person = peopleMap.get(period.personId);
+    if (person?.archived) continue;
+    const linkedApp = period.applicationId
+      ? appsMap.get(period.applicationId)
+      : undefined;
+
+    const personPeriods = sortedPeriodsByPerson.get(period.personId) || [];
+    const isReturning = personPeriods.length >= 2;
+    const department = period.department || linkedApp?.department || '';
+    const jobTitle = period.jobTitle || linkedApp?.jobTitle || '';
+    const category = linkedApp?.category || '';
+    const station = linkedApp?.stationAtApplication || person?.station || '';
+
+    if (
+      !matchesDemographicFilters({
+        person,
+        department,
+        station,
+        category,
+        isReturning,
+      })
+    ) {
+      continue;
+    }
+
+    leavers.push({
+      periodId: period.id,
+      personId: period.personId,
+      employeeCode: period.employeeCode,
+      fullNameAr: person?.fullNameAr || '—',
+      identityDisplay: formatPersonIdentityText(person),
+      endDate,
+      exitReason: (period.exitReason || '').trim() || 'أخرى',
+      exitNote: period.exitNote || '',
+      department,
+      jobTitle,
+      category,
+      station,
+      religion: person?.religion || '',
+      gender: deriveGenderSimple(person),
+    });
+  }
+
+  leavers.sort((a, b) => b.endDate.localeCompare(a.endDate));
+
+  const reasonBuckets = new Map<string, LeaverReportRow[]>();
+  for (const row of leavers) {
+    const bucket = reasonBuckets.get(row.exitReason) || [];
+    bucket.push(row);
+    reasonBuckets.set(row.exitReason, bucket);
+  }
+  const leaversByReason: LeaversByReasonGroup[] = Array.from(
+    reasonBuckets.entries()
+  )
+    .map(([reason, rows]) => ({
+      reason,
+      count: rows.length,
+      percentage:
+        leavers.length > 0
+          ? Number(((rows.length / leavers.length) * 100).toFixed(1))
+          : 0,
+      rows,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  // Report ج: Cumulative Headcount + Monthly Turnover Rate
+  // Headcount formula: (initialHeadcount at baseDate) + Hires - Leavers
+  const initialHeadcount = Number.isFinite(db.settings.initialHeadcount)
+    ? Math.max(0, Math.round(db.settings.initialHeadcount))
+    : 0;
+  const baseDate = (db.settings.headcountBaseDate || '').trim();
+  const hasBaseDate = Boolean(baseDate);
+  const rangeStartsBeforeBaseDate = Boolean(hasBaseDate && fromDate && fromDate < baseDate);
+
+  const countHires = (minInclusive: string, maxCheck: (d: string) => boolean): number => {
+    let total = 0;
+    for (const p of db.employmentPeriods) {
+      if (p.archived || p.isQuickExitRecord || p.startDateUnknown) continue;
+      const d = (p.actualStartDate || '').trim();
+      if (!d) continue;
+      if (minInclusive && d < minInclusive) continue;
+      if (!maxCheck(d)) continue;
+      total += 1;
+    }
+    return total;
+  };
+
+  const countLeavers = (minInclusive: string, maxCheck: (d: string) => boolean): number => {
+    let total = 0;
+    for (const p of db.employmentPeriods) {
+      if (p.archived || p.status !== 'منتهي') continue;
+      const d = (p.endDate || '').trim();
+      if (!d) continue;
+      if (minInclusive && d < minInclusive) continue;
+      if (!maxCheck(d)) continue;
+      total += 1;
+    }
+    return total;
+  };
+
+  const hiresBeforeFrom = fromDate
+    ? hasBaseDate && fromDate <= baseDate
+      ? 0
+      : countHires(baseDate, (d) => d < fromDate)
+    : 0;
+  const leaversBeforeFrom = fromDate
+    ? hasBaseDate && fromDate <= baseDate
+      ? 0
+      : countLeavers(baseDate, (d) => d < fromDate)
+    : 0;
+
+  const startCount = Math.max(
+    0,
+    initialHeadcount + hiresBeforeFrom - leaversBeforeFrom
+  );
+
+  const effectiveRangeMin =
+    hasBaseDate && (!fromDate || baseDate > fromDate) ? baseDate : fromDate;
+
+  const hiresInRange = countHires(effectiveRangeMin, (d) =>
+    toDate ? d <= toDate : true
+  );
+  const leaversInRange = countLeavers(effectiveRangeMin, (d) =>
+    toDate ? d <= toDate : true
+  );
+
+  const endCount =
+    hasBaseDate && toDate && toDate < baseDate
+      ? initialHeadcount
+      : Math.max(0, startCount + hiresInRange - leaversInRange);
+
+  const averageCount = (startCount + endCount) / 2;
+  const turnoverRatePercent =
+    averageCount > 0
+      ? Number(((leaversInRange / averageCount) * 100).toFixed(2))
+      : 0;
+
+  const turnover: TurnoverSummary = {
+    initialHeadcount,
+    baseDate,
+    hasBaseDate,
+    rangeStartsBeforeBaseDate,
+    startCount,
+    hiresInRange,
+    leaversInRange,
+    endCount,
+    averageCount,
+    turnoverRatePercent,
+  };
+
+  // Report د: Worked more than once (non-archived persons with >= 2 periods)
+  const workedMoreThanOnce: MultiPeriodWorkerRow[] = [];
+  for (const [personId, periods] of sortedPeriodsByPerson.entries()) {
+    if (periods.length < 2) continue;
+    const person = peopleMap.get(personId);
+    if (!person || person.archived) continue;
+
+    const latestPeriod = periods[periods.length - 1];
+    const linkedApp = latestPeriod.applicationId
+      ? appsMap.get(latestPeriod.applicationId)
+      : undefined;
+    const personApps = appsByPerson.get(personId) || [];
+    const latestApp =
+      linkedApp ||
+      [...personApps].sort((a, b) =>
+        (b.registrationDate || '').localeCompare(a.registrationDate || '')
+      )[0];
+
+    const department = latestPeriod.department || latestApp?.department || '';
+    const station = latestApp?.stationAtApplication || person.station || '';
+    const category = latestApp?.category || '';
+
+    if (
+      query.returning !== 'new' &&
+      !matchesDemographicFilters({
+        person,
+        department,
+        station,
+        category,
+        isReturning: true,
+      })
+    ) {
+      continue;
+    }
+    if (query.returning === 'new') continue;
+
+    const codes = periods.map((p) => p.employeeCode);
+    workedMoreThanOnce.push({
+      personId,
+      fullNameAr: person.fullNameAr,
+      identityDisplay: formatPersonIdentityText(person),
+      periodsCount: periods.length,
+      employeeCodes: codes,
+      codesLabel: codes.join(' ، '),
+      hasActivePeriod: periods.some((p) => p.status === 'نشط'),
+      latestStartDate: latestPeriod.actualStartDate || '',
+      department,
+      station,
+      religion: person.religion || '',
+      gender: deriveGenderSimple(person),
+    });
+  }
+
+  workedMoreThanOnce.sort((a, b) => b.periodsCount - a.periodsCount);
+
+  // Report هـ: Approved or started hires missing salary (end-of-month payroll saver)
+  const missingSalary: MissingSalaryRow[] = [];
+  for (const app of db.applications) {
+    if (app.archived) continue;
+    if (app.status !== 'معتمد' && app.status !== 'باشر') continue;
+
+    const person = peopleMap.get(app.personId);
+    if (!person || person.archived) continue;
+
+    const linkedPeriod = app.employmentPeriodId
+      ? db.employmentPeriods.find((p) => p.id === app.employmentPeriodId && !p.archived)
+      : undefined;
+
+    const salary = app.monthlySalary ?? linkedPeriod?.monthlySalary;
+    if (salary !== undefined && salary !== null && Number.isFinite(salary) && salary > 0) {
+      continue;
+    }
+
+    const effectiveDate = (
+      linkedPeriod?.actualStartDate ||
+      app.approvalDate ||
+      app.registrationDate ||
+      ''
+    ).trim();
+    if (fromDate && effectiveDate && effectiveDate < fromDate) continue;
+    if (toDate && effectiveDate && effectiveDate > toDate) continue;
+
+    const personPeriods = sortedPeriodsByPerson.get(app.personId) || [];
+    const isReturning = personPeriods.length >= 2;
+    const department = linkedPeriod?.department || app.department || '';
+    const jobTitle = linkedPeriod?.jobTitle || app.jobTitle || '';
+    const category = app.category || '';
+    const station = app.stationAtApplication || person.station || '';
+
+    if (
+      !matchesDemographicFilters({
+        person,
+        department,
+        station,
+        category,
+        isReturning,
+      })
+    ) {
+      continue;
+    }
+
+    missingSalary.push({
+      applicationId: app.id,
+      applicationNumber: app.applicationNumber,
+      personId: person.id,
+      fullNameAr: person.fullNameAr,
+      identityDisplay: formatPersonIdentityText(person),
+      status: app.status,
+      employeeCode: linkedPeriod?.employeeCode,
+      department,
+      jobTitle,
+      category,
+      approvalDate: app.approvalDate || '',
+      actualStartDate: linkedPeriod?.actualStartDate || '',
+    });
+  }
+
+  missingSalary.sort((a, b) =>
+    (b.actualStartDate || b.approvalDate).localeCompare(
+      a.actualStartDate || a.approvalDate
+    )
+  );
+
+  // Report و: Period hires grouped by religion
+  const religionBuckets = new Map<string, NewHireReportRow[]>();
+  for (const hire of newHires) {
+    const key = hire.religion || 'غير محدد';
+    const list = religionBuckets.get(key) || [];
+    list.push(hire);
+    religionBuckets.set(key, list);
+  }
+  const hiresByReligion: ReligionGroupRow[] = Array.from(religionBuckets.entries())
+    .map(([religion, hires]) => ({
+      religion,
+      count: hires.length,
+      percentage:
+        newHires.length > 0
+          ? Number(((hires.length / newHires.length) * 100).toFixed(1))
+          : 0,
+      hires,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  return {
+    newHires,
+    returningHiresCount: newHires.filter((h) => h.isReturning).length,
+    leavers,
+    leaversByReason,
+    turnover,
+    workedMoreThanOnce,
+    missingSalary,
+    hiresByReligion,
+  };
+}
+
+export function updateLetterheadContact(
+  db: PrintexDatabase,
+  input: {
+    email: string;
+    phoneLine: string;
+  }
+): PrintexDatabase {
+  const currentLetterhead = {
+    ...DEFAULT_LETTERHEAD,
+    ...(db.settings.letterhead || {}),
+  };
+
+  const nextEmail = String(input.email ?? '').trim().slice(0, 120);
+  const nextPhone = String(input.phoneLine ?? '').trim().slice(0, 60);
+  const now = new Date().toISOString();
+  const logs: AuditLogRecord[] = [];
+
+  const emailLog = buildAuditEntry(
+    'application',
+    'settings-letterhead',
+    AR.settings.letterheadAuditLabel,
+    AR.settings.letterheadAuditEmailField,
+    currentLetterhead.email,
+    nextEmail,
+    now
+  );
+  if (emailLog) logs.push(emailLog);
+
+  const phoneLog = buildAuditEntry(
+    'application',
+    'settings-letterhead',
+    AR.settings.letterheadAuditLabel,
+    AR.settings.letterheadAuditPhoneField,
+    currentLetterhead.phoneLine,
+    nextPhone,
+    now
+  );
+  if (phoneLog) logs.push(phoneLog);
+
+  return {
+    ...db,
+    auditLogs: [...db.auditLogs, ...logs],
+    settings: {
+      ...db.settings,
+      letterhead: {
+        ...currentLetterhead,
+        email: nextEmail,
+        phoneLine: nextPhone,
+      },
+    },
+  };
+}
+
+const MISSING_FIELD_LABELS: Record<MissingFieldKey, string> = {
+  identity: 'الرقم القومي / الجواز',
+  phone: 'رقم الهاتف',
+  address: 'العنوان',
+  station: 'المحطة',
+  gender: 'النوع',
+  religion: 'الديانة',
+  startDate: 'تاريخ المباشرة',
+  department: 'القسم',
+  jobTitle: 'الوظيفة',
+};
+
+function selectTargetPeriodForPerson(
+  db: PrintexDatabase,
+  personId: string
+): EmploymentPeriodRecord | undefined {
+  const periods = db.employmentPeriods.filter(
+    (p) => !p.archived && p.personId === personId
+  );
+  if (periods.length === 0) return undefined;
+  const active = periods.find((p) => p.status === 'نشط');
+  if (active) return active;
+  return [...periods].sort((a, b) =>
+    (b.actualStartDate || b.createdAt || '').localeCompare(
+      a.actualStartDate || a.createdAt || ''
+    )
+  )[0];
+}
+
+export function getPersonMissingFields(
+  db: PrintexDatabase,
+  person: PersonRecord
+): PersonMissingInfo {
+  const missingKeys: MissingFieldKey[] = [];
+
+  if (person.nationalityType === 'foreign') {
+    if (!person.passportNumber?.trim() || !person.passportCountry?.trim()) {
+      missingKeys.push('identity');
+    }
+  } else if (!person.nationalId?.trim()) {
+    missingKeys.push('identity');
+  }
+
+  if (!person.phone?.trim()) missingKeys.push('phone');
+  if (!person.address?.trim()) missingKeys.push('address');
+  if (!person.station?.trim()) missingKeys.push('station');
+  if (!resolvePersonGender(person)) missingKeys.push('gender');
+  if (!person.religion) missingKeys.push('religion');
+
+  const targetPeriod = selectTargetPeriodForPerson(db, person.id);
+  if (targetPeriod) {
+    if (targetPeriod.startDateUnknown || !targetPeriod.actualStartDate?.trim()) {
+      missingKeys.push('startDate');
+    }
+    if (!targetPeriod.department?.trim()) missingKeys.push('department');
+    if (!targetPeriod.jobTitle?.trim()) missingKeys.push('jobTitle');
+  }
+
+  return {
+    isMissing: missingKeys.length > 0,
+    missingKeys,
+    missingLabels: missingKeys.map((k) => MISSING_FIELD_LABELS[k]),
+    targetPeriodId: targetPeriod?.id,
+  };
+}
+
+export interface QuickCompleteInput {
+  personId: string;
+  nationalId?: string;
+  passportNumber?: string;
+  passportCountry?: string;
+  phone?: string;
+  address?: string;
+  station?: string;
+  gender?: GenderType;
+  religion?: ReligionType;
+  targetPeriodId?: string;
+  actualStartDate?: string;
+  department?: string;
+  jobTitle?: string;
+}
+
+export function applyQuickCompletePerson(
+  db: PrintexDatabase,
+  input: QuickCompleteInput
+): PrintexDatabase {
+  const person = db.people.find((p) => p.id === input.personId);
+  if (!person) {
+    throw new Error('لم يتم العثور على ملف الشخص المطلوب.');
+  }
+
+  const now = new Date().toISOString();
+  const logs: AuditLogRecord[] = [];
+  const label = person.fullNameAr;
+
+  const track = (
+    entityType: AuditLogRecord['entityType'],
+    entityId: string,
+    fieldName: string,
+    oldVal: string | undefined,
+    newVal: string | undefined
+  ) => {
+    const entry = buildAuditEntry(
+      entityType,
+      entityId,
+      label,
+      fieldName,
+      oldVal,
+      newVal,
+      now
+    );
+    if (entry) logs.push(entry);
+  };
+
+  let nextNationalId = person.nationalId;
+  let nextBirthDate = person.birthDate;
+  let nextPassportNumber = person.passportNumber;
+  let nextPassportCountry = person.passportCountry;
+  let nextGender = person.gender;
+
+  if (person.nationalityType === 'egyptian' && input.nationalId !== undefined) {
+    const cleanId = input.nationalId.trim();
+    if (cleanId) {
+      const parsed = parseEgyptianNationalId(cleanId);
+      if (!parsed.valid) {
+        throw new Error(parsed.error);
+      }
+      const dup = db.people.find(
+        (p) =>
+          p.id !== person.id &&
+          !p.isQuickExitRecord &&
+          p.nationalityType === 'egyptian' &&
+          (p.nationalId || '').trim() === cleanId
+      );
+      if (dup) {
+        throw new Error(`الرقم القومي (${cleanId}) مسجل بالفعل باسم: ${dup.fullNameAr}.`);
+      }
+      track('person', person.id, 'الرقم القومي', person.nationalId, cleanId);
+      nextNationalId = cleanId;
+      nextBirthDate = parsed.data.birthDate;
+      nextGender = parsed.data.gender;
+    }
+  } else if (person.nationalityType === 'foreign') {
+    const nextPass =
+      input.passportNumber !== undefined
+        ? input.passportNumber.trim()
+        : person.passportNumber || '';
+    const nextCountry =
+      input.passportCountry !== undefined
+        ? input.passportCountry.trim()
+        : person.passportCountry || '';
+    if (input.passportNumber !== undefined || input.passportCountry !== undefined) {
+      if (nextPass || nextCountry) {
+        const passErr = validatePassport(nextPass, nextCountry);
+        if (passErr.passportNumber) throw new Error(passErr.passportNumber);
+        if (passErr.passportCountry) throw new Error(passErr.passportCountry);
+        track(
+          'person',
+          person.id,
+          'الجواز',
+          `${person.passportNumber || ''} (${person.passportCountry || ''})`,
+          `${nextPass} (${nextCountry})`
+        );
+        nextPassportNumber = nextPass;
+        nextPassportCountry = nextCountry;
+      }
+    }
+  }
+
+  if (person.nationalityType !== 'egyptian' && input.gender) {
+    nextGender = input.gender;
+  } else if (
+    person.nationalityType === 'egyptian' &&
+    !nextNationalId &&
+    input.gender
+  ) {
+    nextGender = input.gender;
+  }
+
+  let nextPhone = person.phone;
+  if (input.phone !== undefined && input.phone.trim()) {
+    const phoneErr = validatePhone(input.phone);
+    if (phoneErr) throw new Error(phoneErr);
+    nextPhone = input.phone.trim();
+  }
+
+  const nextAddress =
+    input.address !== undefined && input.address.trim()
+      ? input.address.trim()
+      : person.address;
+  const nextStation =
+    input.station !== undefined && input.station.trim()
+      ? input.station.trim()
+      : person.station;
+  const nextReligion = input.religion || person.religion;
+
+  const effectiveGender =
+    person.nationalityType === 'egyptian'
+      ? deriveGenderFromEgyptianId(nextNationalId) || nextGender
+      : nextGender;
+
+  const nextMilitary: MilitaryStatusType | undefined = isMilitaryRequired({
+    nationalityType: person.nationalityType,
+    nationalId: nextNationalId,
+    gender: effectiveGender,
+  })
+    ? person.militaryStatus === 'غير مطلوب'
+      ? undefined
+      : person.militaryStatus
+    : 'غير مطلوب';
+
+  track('person', person.id, 'الهاتف', person.phone, nextPhone);
+  track('person', person.id, 'العنوان', person.address, nextAddress);
+  track('person', person.id, 'المحطة', person.station, nextStation);
+  track('person', person.id, 'النوع', person.gender, effectiveGender);
+  track('person', person.id, 'الديانة', person.religion, nextReligion);
+
+  const nextPeople = db.people.map((p) =>
+    p.id === person.id
+      ? {
+          ...p,
+          nationalId: nextNationalId,
+          birthDate: nextBirthDate,
+          passportNumber: nextPassportNumber,
+          passportCountry: nextPassportCountry,
+          gender: effectiveGender,
+          militaryStatus: nextMilitary,
+          phone: nextPhone,
+          address: nextAddress,
+          station: nextStation,
+          religion: nextReligion,
+          updatedAt: now,
+        }
+      : p
+  );
+
+  let nextPeriods = db.employmentPeriods;
+  const periodId = input.targetPeriodId || selectTargetPeriodForPerson(db, person.id)?.id;
+  if (periodId) {
+    const targetPeriod = db.employmentPeriods.find((p) => p.id === periodId);
+    if (targetPeriod) {
+      let nextStart = targetPeriod.actualStartDate;
+      let nextStartUnknown = Boolean(targetPeriod.startDateUnknown);
+      if (input.actualStartDate !== undefined && input.actualStartDate.trim()) {
+        const cleanDate = input.actualStartDate.trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+          throw new Error('صيغة تاريخ المباشرة غير صالحة.');
+        }
+        if (targetPeriod.endDate && cleanDate > targetPeriod.endDate) {
+          throw new Error(
+            `تاريخ المباشرة لا يمكن أن يسبق/يتجاوز تاريخ الانتهاء (${targetPeriod.endDate}).`
+          );
+        }
+        track(
+          'period',
+          targetPeriod.id,
+          'تاريخ المباشرة الفعلية',
+          targetPeriod.startDateUnknown ? 'غير محدد' : targetPeriod.actualStartDate,
+          cleanDate
+        );
+        nextStart = cleanDate;
+        nextStartUnknown = false;
+      }
+
+      const nextDept =
+        input.department !== undefined && input.department.trim()
+          ? input.department.trim()
+          : targetPeriod.department;
+      const nextJob =
+        input.jobTitle !== undefined && input.jobTitle.trim()
+          ? input.jobTitle.trim()
+          : targetPeriod.jobTitle;
+
+      track('period', targetPeriod.id, 'القسم', targetPeriod.department, nextDept);
+      track('period', targetPeriod.id, 'الوظيفة', targetPeriod.jobTitle, nextJob);
+
+      nextPeriods = db.employmentPeriods.map((p) =>
+        p.id === targetPeriod.id
+          ? {
+              ...p,
+              actualStartDate: nextStart,
+              startDateUnknown: nextStartUnknown,
+              department: nextDept,
+              jobTitle: nextJob,
+              updatedAt: now,
+            }
+          : p
+      );
+    }
+  }
+
+  return {
+    ...db,
+    people: nextPeople,
+    employmentPeriods: nextPeriods,
+    auditLogs: [...db.auditLogs, ...logs],
+  };
+}
+
+export function computeMissingFilesReport(
+  db: PrintexDatabase,
+  query: ReportFilterQuery
+): MissingFilesReportRow[] {
+  const rows: MissingFilesReportRow[] = [];
+
+  for (const person of db.people) {
+    if (person.archived) continue;
+
+    const personPeriods = db.employmentPeriods.filter(
+      (p) => !p.archived && p.personId === person.id
+    );
+    const activePeriod = personPeriods.find((p) => p.status === 'نشط');
+    const latestPeriod =
+      activePeriod ||
+      [...personPeriods].sort((a, b) =>
+        (b.actualStartDate || b.createdAt || '').localeCompare(
+          a.actualStartDate || a.createdAt || ''
+        )
+      )[0];
+
+    const personApps = db.applications.filter(
+      (a) => !a.archived && a.personId === person.id
+    );
+    const latestApp = [...personApps].sort((a, b) =>
+      (b.registrationDate || '').localeCompare(a.registrationDate || '')
+    )[0];
+
+    const department = latestPeriod?.department || latestApp?.department || '';
+    const jobTitle = latestPeriod?.jobTitle || latestApp?.jobTitle || '';
+    const station = person.station || latestApp?.stationAtApplication || '';
+    const category = latestApp?.category || '';
+    const gender = deriveGenderSimple(person);
+    const isReturning = personPeriods.length >= 2;
+
+    if (query.religion !== 'all' && (person.religion || '') !== query.religion) continue;
+    if (query.gender !== 'all' && gender !== query.gender) continue;
+    if (query.category !== 'all' && category !== query.category) continue;
+    if (query.department !== 'all' && department !== query.department) continue;
+    if (query.station !== 'all' && station !== query.station) continue;
+    if (query.nationality !== 'all' && person.nationalityType !== query.nationality) {
+      continue;
+    }
+    if (query.returning === 'returning' && !isReturning) continue;
+    if (query.returning === 'new' && isReturning) continue;
+
+    const missing = getPersonMissingFields(db, person);
+    if (!missing.isMissing) continue;
+
+    rows.push({
+      personId: person.id,
+      employeeCode: latestPeriod?.employeeCode,
+      fullNameAr: person.fullNameAr,
+      identityDisplay: formatPersonIdentityText(person),
+      department,
+      jobTitle,
+      missingCount: missing.missingLabels.length,
+      missingLabels: missing.missingLabels,
+      missingSummary: missing.missingLabels.join('، '),
+      hasActivePeriod: Boolean(activePeriod),
+    });
+  }
+
+  return rows.sort((a, b) => {
+    if (b.missingCount !== a.missingCount) return b.missingCount - a.missingCount;
+    return (a.employeeCode ?? 999999) - (b.employeeCode ?? 999999);
+  });
+}
+
+function enumerateMonthKeysBetween(fromDate: string, toDate: string): string[] {
+  const fromMatch = /^(\d{4})-(\d{2})/.exec((fromDate || '').trim());
+  const toMatch = /^(\d{4})-(\d{2})/.exec((toDate || '').trim());
+  if (!fromMatch || !toMatch) return [];
+
+  let y = Number(fromMatch[1]);
+  let m = Number(fromMatch[2]);
+  const endY = Number(toMatch[1]);
+  const endM = Number(toMatch[2]);
+
+  if (y > endY || (y === endY && m > endM)) return [];
+
+  const keys: string[] = [];
+  let guard = 0;
+  while ((y < endY || (y === endY && m <= endM)) && guard < 600) {
+    keys.push(`${y}-${String(m).padStart(2, '0')}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    guard += 1;
+  }
+  return keys;
+}
+
+function getBucketGranularity(monthCount: number): ChartGranularity {
+  if (monthCount <= 24) return 'month';
+  const approxQuarters = Math.ceil(monthCount / 3);
+  if (approxQuarters <= 24) return 'quarter';
+  return 'year';
+}
+
+function monthKeyToQuarterKey(ym: string): string {
+  const [y, mStr] = ym.split('-');
+  const q = Math.floor((Number(mStr) - 1) / 3) + 1;
+  return `${y}-Q${q}`;
+}
+
+function formatBucketLabel(key: string, granularity: ChartGranularity): string {
+  if (granularity === 'month') {
+    const [y, m] = key.split('-');
+    return `${m}/${y.slice(2)}`;
+  }
+  if (granularity === 'quarter') {
+    const [y, q] = key.split('-');
+    return `${q} ${y.slice(2)}`;
+  }
+  return key;
+}
+
+function getBucketDateBounds(
+  key: string,
+  granularity: ChartGranularity,
+  overallFrom: string,
+  overallTo: string
+): { start: string; end: string } {
+  let start = '';
+  let end = '';
+  if (granularity === 'month') {
+    const [yStr, mStr] = key.split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const lastDay = new Date(y, m, 0).getDate();
+    start = `${yStr}-${mStr}-01`;
+    end = `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
+  } else if (granularity === 'quarter') {
+    const [yStr, qStr] = key.split('-Q');
+    const y = Number(yStr);
+    const q = Number(qStr);
+    const startM = (q - 1) * 3 + 1;
+    const endM = q * 3;
+    const lastDay = new Date(y, endM, 0).getDate();
+    start = `${yStr}-${String(startM).padStart(2, '0')}-01`;
+    end = `${yStr}-${String(endM).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  } else {
+    start = `${key}-01-01`;
+    end = `${key}-12-31`;
+  }
+
+  return {
+    start: overallFrom && overallFrom > start ? overallFrom : start,
+    end: overallTo && overallTo < end ? overallTo : end,
+  };
+}
+
+export function computeReportChartsData(
+  db: PrintexDatabase,
+  query: ReportFilterQuery,
+  reports: ComputedReportsBundle
+): {
+  newHiresChart?: ReportPrintChartPayload;
+  leaversChart?: ReportPrintChartPayload;
+  turnoverChart?: ReportPrintChartPayload;
+} {
+  const fromDate = (query.fromDate || '').trim();
+  const toDate = (query.toDate || '').trim();
+
+  // Month buckets from range, or fallback to data bounds if custom dates omitted
+  let monthKeys = enumerateMonthKeysBetween(fromDate, toDate);
+  if (monthKeys.length === 0 && reports.newHires.length > 0) {
+    const sortedDates = reports.newHires
+      .map((r) => r.actualStartDate)
+      .filter(Boolean)
+      .sort();
+    if (sortedDates.length > 0) {
+      monthKeys = enumerateMonthKeysBetween(
+        sortedDates[0],
+        sortedDates[sortedDates.length - 1]
+      );
+    }
+  }
+
+  const granularity = getBucketGranularity(Math.max(1, monthKeys.length));
+  const bucketKeysSet = new Set<string>();
+  for (const ym of monthKeys) {
+    if (granularity === 'month') bucketKeysSet.add(ym);
+    else if (granularity === 'quarter') bucketKeysSet.add(monthKeyToQuarterKey(ym));
+    else bucketKeysSet.add(ym.slice(0, 4));
+  }
+  const bucketKeys = Array.from(bucketKeysSet).slice(0, 24);
+  const granularityNote =
+    granularity === 'quarter'
+      ? AR.reports.charts.granularityQuarter
+      : granularity === 'year'
+        ? AR.reports.charts.granularityYear
+        : AR.reports.charts.granularityMonth;
+
+  // Report أ: Show ONLY when range spans >= 2 months
+  let newHiresChart: ReportPrintChartPayload | undefined;
+  if (monthKeys.length >= 2 && reports.newHires.length > 0) {
+    const countsByBucket = new Map<string, number>();
+    for (const k of bucketKeys) countsByBucket.set(k, 0);
+    for (const hire of reports.newHires) {
+      const ym = hire.actualStartDate.slice(0, 7);
+      const bk =
+        granularity === 'month'
+          ? ym
+          : granularity === 'quarter'
+            ? monthKeyToQuarterKey(ym)
+            : ym.slice(0, 4);
+      if (countsByBucket.has(bk)) {
+        countsByBucket.set(bk, (countsByBucket.get(bk) || 0) + 1);
+      }
+    }
+    const points: ChartBarPoint[] = bucketKeys.map((k) => ({
+      key: k,
+      label: formatBucketLabel(k, granularity),
+      value: countsByBucket.get(k) || 0,
+      colorTone: 'navy',
+    }));
+    newHiresChart = {
+      kind: 'vertical-bars',
+      title: AR.reports.charts.newHiresTitle,
+      granularityNote,
+      points,
+    };
+  }
+
+  // Report ب: Horizontal bars per exit reason
+  let leaversChart: ReportPrintChartPayload | undefined;
+  if (reports.leaversByReason.length > 0) {
+    leaversChart = {
+      kind: 'horizontal-bars',
+      title: AR.reports.charts.leaversTitle,
+      points: reports.leaversByReason.slice(0, 24).map((g) => ({
+        key: g.reason,
+        label: g.reason,
+        value: g.count,
+        subLabel: `${g.percentage}%`,
+        colorTone: 'red',
+      })),
+    };
+  }
+
+  // Report ج: Monthly turnover bars (or quarter/year rollup when > 24 months) + 3% threshold
+  let turnoverChart: ReportPrintChartPayload | undefined;
+  if (bucketKeys.length > 0) {
+    const points: ChartBarPoint[] = bucketKeys.map((bk) => {
+      const bounds = getBucketDateBounds(bk, granularity, fromDate, toDate);
+      const bucketSummary = computeReportsData(db, {
+        ...query,
+        fromDate: bounds.start,
+        toDate: bounds.end,
+      }).turnover;
+      const rate = bucketSummary.turnoverRatePercent;
+      const colorTone: ChartBarPoint['colorTone'] =
+        rate < 1.5 ? 'green' : rate <= 3 ? 'amber' : 'red';
+      return {
+        key: bk,
+        label: formatBucketLabel(bk, granularity),
+        value: rate,
+        secondaryValue: bucketSummary.leaversInRange,
+        colorTone,
+      };
+    });
+    turnoverChart = {
+      kind: 'turnover-bars',
+      title: AR.reports.charts.turnoverTitle,
+      granularityNote,
+      thresholdPercent: 3,
+      thresholdLabel: AR.reports.charts.thresholdLabel,
+      points,
+    };
+  }
+
+  return {
+    newHiresChart,
+    leaversChart,
+    turnoverChart,
+  };
+}
+
+
+

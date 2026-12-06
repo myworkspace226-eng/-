@@ -165,3 +165,52 @@ export function buildDefaultPdfFileName(
   const safeShortName = meta.shortPdfName.replace(/[\\/:*?"<>|]/g, '-');
   return `PRINTEX-${safeAppNum}-${safeShortName}.pdf`;
 }
+
+export type ReportDatePreset = 'today' | 'lastWeek' | 'currentMonth' | 'custom';
+
+function toLocalISODate(date: Date): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function getPresetDateRange(
+  preset: Exclude<ReportDatePreset, 'custom'>,
+  referenceDate: Date = new Date()
+): { fromDate: string; toDate: string } {
+  const ref = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const toDate = toLocalISODate(ref);
+
+  if (preset === 'today') {
+    return { fromDate: toDate, toDate };
+  }
+
+  if (preset === 'lastWeek') {
+    const start = new Date(ref);
+    start.setDate(start.getDate() - 6);
+    return { fromDate: toLocalISODate(start), toDate };
+  }
+
+  const monthStart = new Date(ref.getFullYear(), ref.getMonth(), 1);
+  return { fromDate: toLocalISODate(monthStart), toDate };
+}
+
+export function buildReportPdfFileName(
+  reportSlug: string,
+  fromDate: string,
+  toDate: string
+): string {
+  const cleanSlug = (safePrintText(reportSlug) || 'تقرير').replace(
+    /[\\/:*?"<>|\s]+/g,
+    '-'
+  );
+  const tag = `${safePrintText(fromDate) || 'start'}_${safePrintText(toDate) || 'end'}`;
+  return `PRINTEX-${cleanSlug}-${tag}.pdf`;
+}
+
+

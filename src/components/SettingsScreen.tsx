@@ -1,26 +1,68 @@
-import React, { useState } from 'react';
-import { Plus, Trash2, Edit3, Check, X, CheckCircle2, Hash, List } from 'lucide-react';
-import { PrintexDatabase } from '../types/hr';
+import React, { useEffect, useState } from 'react';
+import {
+  Plus,
+  Trash2,
+  Edit3,
+  Check,
+  X,
+  CheckCircle2,
+  Hash,
+  List,
+  Users,
+} from 'lucide-react';
+import {
+  LoadDatabaseResult,
+  PrintexDatabase,
+  StorageInfo,
+} from '../types/hr';
+import { SettingsDataSection } from './SettingsDataSection';
+import { SettingsLetterheadSection } from './SettingsLetterheadSection';
+import { ImportWorkersSection } from './ImportWorkersSection';
 import { AR } from '../strings/ar';
 
 interface SettingsScreenProps {
   db: PrintexDatabase;
+  storageInfo: StorageInfo;
   isReadOnly: boolean;
   onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
+  onDatabaseStateUpdated: (result: LoadDatabaseResult) => void;
+  onStorageInfoUpdated: (info: StorageInfo) => void;
 }
 
 type EditableListKey = 'departments' | 'jobTitles' | 'stations' | 'exitReasons';
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   db,
+  storageInfo,
   isReadOnly,
   onCommitDatabase,
+  onDatabaseStateUpdated,
+  onStorageInfoUpdated,
 }) => {
   const [highestCodeInput, setHighestCodeInput] = useState(
     String(db.settings.highestPayrollCode ?? 0)
   );
   const [highestCodeMsg, setHighestCodeMsg] = useState<string | null>(null);
   const [highestCodeErr, setHighestCodeErr] = useState<string | null>(null);
+
+  const [initialHeadcountInput, setInitialHeadcountInput] = useState(
+    String(db.settings.initialHeadcount ?? 500)
+  );
+  const [headcountBaseDateInput, setHeadcountBaseDateInput] = useState(
+    db.settings.headcountBaseDate || ''
+  );
+  const [headcountMsg, setHeadcountMsg] = useState<string | null>(null);
+  const [headcountErr, setHeadcountErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHighestCodeInput(String(db.settings.highestPayrollCode ?? 0));
+    setInitialHeadcountInput(String(db.settings.initialHeadcount ?? 500));
+    setHeadcountBaseDateInput(db.settings.headcountBaseDate || '');
+  }, [
+    db.settings.highestPayrollCode,
+    db.settings.initialHeadcount,
+    db.settings.headcountBaseDate,
+  ]);
 
   const [newItems, setNewItems] = useState<Record<EditableListKey, string>>({
     departments: '',
@@ -58,6 +100,36 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       },
     });
     setHighestCodeMsg(AR.settings.highestCodeSaved);
+  };
+
+  const handleSaveHeadcountSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnly) return;
+
+    setHeadcountErr(null);
+    setHeadcountMsg(null);
+
+    const parsed = Number(initialHeadcountInput.trim());
+    if (!initialHeadcountInput.trim() || !Number.isInteger(parsed) || parsed < 0) {
+      setHeadcountErr(AR.settings.headcountNumberError);
+      return;
+    }
+
+    const baseDate = headcountBaseDateInput.trim();
+    if (!baseDate || !/^\d{4}-\d{2}-\d{2}$/.test(baseDate)) {
+      setHeadcountErr(AR.settings.headcountDateError);
+      return;
+    }
+
+    await onCommitDatabase({
+      ...db,
+      settings: {
+        ...db.settings,
+        initialHeadcount: parsed,
+        headcountBaseDate: baseDate,
+      },
+    });
+    setHeadcountMsg(AR.settings.headcountSaved);
   };
 
   const handleAddItem = async (listKey: EditableListKey) => {
@@ -136,6 +208,103 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   return (
     <div className="space-y-4 max-w-6xl">
+      {/* Data Control & Backup Center */}
+      <SettingsDataSection
+        db={db}
+        storageInfo={storageInfo}
+        isReadOnly={isReadOnly}
+        onCommitDatabase={onCommitDatabase}
+        onDatabaseStateUpdated={onDatabaseStateUpdated}
+        onStorageInfoUpdated={onStorageInfoUpdated}
+      />
+
+      {/* Official Letterhead Contact Details */}
+      <SettingsLetterheadSection
+        db={db}
+        isReadOnly={isReadOnly}
+        onCommitDatabase={onCommitDatabase}
+      />
+
+      {/* Bulk Import Active Workers from Excel */}
+      <ImportWorkersSection
+        db={db}
+        isReadOnly={isReadOnly}
+        onCommitDatabase={onCommitDatabase}
+        onDatabaseStateUpdated={onDatabaseStateUpdated}
+      />
+
+      {/* Initial Headcount & Base Date for Turnover Calculation */}
+      <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+        <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
+          <Users className="w-4 h-4 text-[#14476B]" />
+          <h2 className="text-sm font-bold text-slate-900">
+            {AR.settings.headcountSectionTitle}
+          </h2>
+        </div>
+
+        <form
+          onSubmit={handleSaveHeadcountSettings}
+          className="flex flex-wrap items-end gap-3"
+        >
+          <div className="w-full sm:w-52">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {AR.settings.initialHeadcountLabel}
+            </label>
+            <input
+              type="number"
+              min={0}
+              step={1}
+              value={initialHeadcountInput}
+              disabled={isReadOnly}
+              onChange={(e) => {
+                setInitialHeadcountInput(e.target.value);
+                setHeadcountErr(null);
+                setHeadcountMsg(null);
+              }}
+              className="w-full px-3 py-1.5 text-sm font-mono tabular-nums ltr-field text-right border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+            />
+          </div>
+
+          <div className="w-full sm:w-52">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {AR.settings.headcountBaseDateLabel}
+            </label>
+            <input
+              type="date"
+              value={headcountBaseDateInput}
+              disabled={isReadOnly}
+              onChange={(e) => {
+                setHeadcountBaseDateInput(e.target.value);
+                setHeadcountErr(null);
+                setHeadcountMsg(null);
+              }}
+              className="w-full px-3 py-1.5 text-sm tabular-nums border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+            />
+          </div>
+
+          {!isReadOnly && (
+            <button
+              type="submit"
+              className="px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded transition-colors"
+            >
+              {AR.settings.saveHeadcountButton}
+            </button>
+          )}
+        </form>
+
+        <p className="text-xs text-slate-500">{AR.settings.headcountHint}</p>
+
+        {headcountErr && (
+          <p className="text-xs font-semibold text-red-700">{headcountErr}</p>
+        )}
+        {headcountMsg && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>{headcountMsg}</span>
+          </div>
+        )}
+      </section>
+
       {/* Highest Payroll Code */}
       <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
         <div className="flex items-center gap-2 pb-2 border-b border-slate-200">

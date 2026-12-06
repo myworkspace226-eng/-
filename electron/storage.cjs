@@ -1,7 +1,20 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const SCHEMA_VERSION = 1;
+
+function getDefaultLocalDataFolder(app) {
+  if (process.platform === 'win32') {
+    const localAppData =
+      process.env.LOCALAPPDATA ||
+      path.join(os.homedir(), 'AppData', 'Local');
+    return path.join(localAppData, 'PrintexHR');
+  }
+  const xdgData =
+    process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  return path.join(xdgData, 'PrintexHR');
+}
 
 function createDefaultDatabase(dataFolderPath) {
   const now = new Date().toISOString();
@@ -164,7 +177,7 @@ class PrintexStorageManager {
   constructor(app) {
     this.app = app;
     this.userConfigPath = path.join(app.getPath('userData'), 'printex-config.json');
-    this.defaultDataFolder = path.join(app.getPath('documents'), 'PrintexHR');
+    this.defaultDataFolder = getDefaultLocalDataFolder(app);
     this.config = this.loadLocalConfig();
     ensureDirSync(this.getDataFolderPath());
     ensureDirSync(this.getAttachmentsFolderPath());
@@ -184,6 +197,10 @@ class PrintexStorageManager {
             typeof parsed.lastPrintedFolderPath === 'string'
               ? parsed.lastPrintedFolderPath
               : '',
+          lastBackupFolderPath:
+            typeof parsed.lastBackupFolderPath === 'string'
+              ? parsed.lastBackupFolderPath
+              : '',
         };
       }
     } catch {
@@ -193,6 +210,7 @@ class PrintexStorageManager {
       dataFolderPath: this.defaultDataFolder,
       isReadOnlyMode: false,
       lastPrintedFolderPath: '',
+      lastBackupFolderPath: '',
     };
   }
 
@@ -211,6 +229,12 @@ class PrintexStorageManager {
 
   getAttachmentsFolderPath() {
     return path.join(this.getDataFolderPath(), 'attachments');
+  }
+
+  getSafetyBackupsDir() {
+    const dir = path.join(this.app.getPath('userData'), 'safety-backups');
+    ensureDirSync(dir);
+    return dir;
   }
 
   getDefaultPrintedFolderPath() {
@@ -244,12 +268,48 @@ class PrintexStorageManager {
     }
   }
 
+  getLastBackupFolderPath() {
+    const candidate = this.config.lastBackupFolderPath;
+    if (candidate && typeof candidate === 'string') {
+      try {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+          return candidate;
+        }
+      } catch {
+        // fall back
+      }
+    }
+    return '';
+  }
+
+  setLastBackupFolderPath(folderPath) {
+    if (!folderPath || typeof folderPath !== 'string') return;
+    try {
+      const resolved = path.resolve(folderPath);
+      this.config.lastBackupFolderPath = resolved;
+      this.saveLocalConfig();
+    } catch {
+      // ignore
+    }
+  }
+
   getInfo() {
+    const dataFolderPath = this.getDataFolderPath();
+    let hijackStatus = { hijacked: false, reason: '' };
+    try {
+      const { isHijackedDataPath } = require('./backup.cjs');
+      hijackStatus = isHijackedDataPath(dataFolderPath, this.app);
+    } catch {
+      // ignore
+    }
     return {
       isElectron: true,
-      dataFolderPath: this.getDataFolderPath(),
+      dataFolderPath,
       dataFilePath: this.getDataFilePath(),
       isReadOnlyMode: Boolean(this.config.isReadOnlyMode),
+      isHijackedPath: hijackStatus.hijacked,
+      hijackedReason: hijackStatus.reason,
+      lastBackupFolderPath: this.getLastBackupFolderPath(),
     };
   }
 

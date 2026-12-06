@@ -1,14 +1,20 @@
 import {
+  AutoBackupResult,
+  BackupCreateResult,
+  BackupInspectionResult,
   FormId,
   LoadDatabaseResult,
+  MoveDataFolderResult,
   PrintActionResult,
   PrintexDatabase,
+  RestoreBackupResult,
   StorageInfo,
+  WipeDataResult,
 } from '../types/hr';
 import { DEFAULT_LETTERHEAD } from '../utils/printFormatters';
 import { AR } from '../strings/ar';
 
-interface PrintexElectronBridge {
+export interface PrintexElectronBridge {
   isElectron: boolean;
   getInfo: () => Promise<StorageInfo>;
   loadDatabase: () => Promise<LoadDatabaseResult>;
@@ -18,7 +24,9 @@ interface PrintexElectronBridge {
     base64Data: string;
   }) => Promise<{ relativePath: string; sizeBytes: number }>;
   readAttachment: (relativePath: string) => Promise<string | null>;
-  selectFolder: (title?: string) => Promise<string | null>;
+  selectFolder: (
+    optionsOrTitle?: string | { title?: string; defaultPath?: string }
+  ) => Promise<string | null>;
   setDataFolder: (folderPath: string) => Promise<StorageInfo>;
   setReadOnlyMode: (isReadOnly: boolean) => Promise<StorageInfo>;
   printForm: (payload: { formId: string; recordId: string }) => Promise<PrintActionResult>;
@@ -27,6 +35,22 @@ interface PrintexElectronBridge {
     recordId: string;
     suggestedFileName: string;
   }) => Promise<PrintActionResult>;
+  createBackupZip: (targetFolderPath: string) => Promise<BackupCreateResult>;
+  selectAndInspectBackupZip: () => Promise<BackupInspectionResult | null>;
+  restoreBackupZip: (payload: {
+    zipFilePath: string;
+    restoreAsReadOnly: boolean;
+  }) => Promise<RestoreBackupResult>;
+  moveDataFolder: (destinationFolderPath: string) => Promise<MoveDataFolderResult>;
+  wipeAllData: (payload: {
+    backupZipPath: string;
+    confirmationText: string;
+    acknowledged: boolean;
+  }) => Promise<WipeDataResult>;
+  runAutoDailyBackup: (payload?: {
+    targetFolderPath?: string;
+    force?: boolean;
+  }) => Promise<AutoBackupResult>;
 }
 
 declare global {
@@ -35,12 +59,14 @@ declare global {
   }
 }
 
-const BROWSER_DB_KEY = 'printex_hr_database_v1';
-const BROWSER_DB_BAK_KEY = 'printex_hr_database_v1_bak';
-const BROWSER_READONLY_KEY = 'printex_hr_readonly_v1';
-const BROWSER_ATTACHMENTS_PREFIX = 'printex_hr_att_';
+export const BROWSER_DB_KEY = 'printex_hr_database_v1';
+export const BROWSER_DB_BAK_KEY = 'printex_hr_database_v1_bak';
+export const BROWSER_READONLY_KEY = 'printex_hr_readonly_v1';
+export const BROWSER_ATTACHMENTS_PREFIX = 'printex_hr_att_';
 
-export function createInitialDatabase(dataFolderPath = 'المستندات/PrintexHR'): PrintexDatabase {
+export function createInitialDatabase(
+  dataFolderPath = 'AppData/Local/PrintexHR'
+): PrintexDatabase {
   return {
     schemaVersion: 1,
     lastModified: new Date().toISOString(),
@@ -111,19 +137,46 @@ export function createInitialDatabase(dataFolderPath = 'المستندات/Print
   };
 }
 
-function getBrowserInfo(): StorageInfo {
+export function getBrowserStorageInfo(): StorageInfo {
   const isReadOnlyMode = localStorage.getItem(BROWSER_READONLY_KEY) === 'true';
   return {
     isElectron: false,
     dataFolderPath: 'تخزين المتصفح المحلي (معاينة)',
     dataFilePath: 'localStorage/printex_hr_database_v1',
     isReadOnlyMode,
+    isHijackedPath: false,
+    hijackedReason: '',
+    lastBackupFolderPath: '',
   };
 }
 
 export const storageService = {
   isElectron(): boolean {
     return Boolean(window.printexAPI?.isElectron);
+  },
+
+  async getInfo(): Promise<StorageInfo> {
+    if (window.printexAPI?.getInfo) {
+      return window.printexAPI.getInfo();
+    }
+    return getBrowserStorageInfo();
+  },
+
+  async selectFolder(
+    optionsOrTitle?: string | { title?: string; defaultPath?: string }
+  ): Promise<string | null> {
+    if (window.printexAPI?.selectFolder) {
+      return window.printexAPI.selectFolder(optionsOrTitle);
+    }
+    return null;
+  },
+
+  async setReadOnlyMode(isReadOnly: boolean): Promise<StorageInfo> {
+    if (window.printexAPI?.setReadOnlyMode) {
+      return window.printexAPI.setReadOnlyMode(isReadOnly);
+    }
+    localStorage.setItem(BROWSER_READONLY_KEY, isReadOnly ? 'true' : 'false');
+    return getBrowserStorageInfo();
   },
 
   async loadDatabase(): Promise<LoadDatabaseResult> {
@@ -177,7 +230,7 @@ export const storageService = {
     return {
       database: db,
       recoveredFromBackup,
-      info: getBrowserInfo(),
+      info: getBrowserStorageInfo(),
     };
   },
 
@@ -186,7 +239,7 @@ export const storageService = {
       return window.printexAPI.saveDatabase(nextDb);
     }
 
-    const info = getBrowserInfo();
+    const info = getBrowserStorageInfo();
     if (info.isReadOnlyMode) {
       throw new Error('التطبيق في وضع القراءة فقط (نسخة للاطلاع) ولا يمكن حفظ تعديلات.');
     }
@@ -219,7 +272,7 @@ export const storageService = {
       return window.printexAPI.saveAttachment({ fileName, base64Data: dataUrl });
     }
 
-    const info = getBrowserInfo();
+    const info = getBrowserStorageInfo();
     if (info.isReadOnlyMode) {
       throw new Error('التطبيق في وضع القراءة فقط (نسخة للاطلاع) ولا يمكن إرفاق ملفات.');
     }
@@ -229,7 +282,9 @@ export const storageService = {
     try {
       localStorage.setItem(`${BROWSER_ATTACHMENTS_PREFIX}${relativePath}`, dataUrl);
     } catch {
-      throw new Error('مساحة تخزين المتصفح ممتلئة. في تطبيق Electron على Windows تُحفظ المرفقات على القرص الصلب مباشرة.');
+      throw new Error(
+        'مساحة تخزين المتصفح ممتلئة. في تطبيق Electron على Windows تُحفظ المرفقات على القرص الصلب مباشرة.'
+      );
     }
     const base64Length = dataUrl.includes(',') ? dataUrl.split(',')[1].length : dataUrl.length;
     return {
