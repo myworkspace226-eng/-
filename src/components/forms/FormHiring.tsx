@@ -14,7 +14,11 @@ import {
   sanitizePrintSections,
   sanitizePrintTheme,
 } from '../../services/storageService';
-import { parseEgyptianNationalId } from '../../utils/validation';
+import {
+  normalizeMaritalForGender,
+  parseEgyptianNationalId,
+  pickGendered,
+} from '../../utils/validation';
 import {
   formatDateDDMMYYYY,
   formatDateTimeDDMMYYYYHHMM,
@@ -346,7 +350,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
       {/* Single-line Worker / Applicant Signature */}
       <div className="hr-worker-sig-box border border-slate-400 rounded-xs flex items-center justify-between gap-3 bg-white">
         <span className="hr-worker-sig-title font-bold shrink-0">
-          {AR.forms.signatures.workerSignature}
+          {pickGendered('signatureLine', resolvedGender)}
         </span>
         <div className="hr-worker-sig-line flex-1 h-[4.5mm] border-b border-dotted border-slate-400" />
         <span className="text-[9pt] text-slate-500 shrink-0">
@@ -440,8 +444,8 @@ export const FormHiring: React.FC<FormHiringProps> = ({
                   <PrintValue
                     value={
                       person.nationalityType === 'egyptian'
-                        ? AR.forms.nationalityEgyptian
-                        : AR.forms.nationalityForeign
+                        ? pickGendered('nationalityEgyptian', resolvedGender)
+                        : pickGendered('nationalityForeignShort', resolvedGender)
                     }
                   />
                 </td>
@@ -461,7 +465,9 @@ export const FormHiring: React.FC<FormHiringProps> = ({
               <tr>
                 <th>{AR.forms.fields.maritalStatus}</th>
                 <td>
-                  <PrintValue value={person.maritalStatus} />
+                  <PrintValue
+                    value={normalizeMaritalForGender(person.maritalStatus, resolvedGender)}
+                  />
                 </td>
                 <th>{AR.forms.fields.religion}</th>
                 <td>
@@ -492,7 +498,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
               </tr>
 
               <tr>
-                <th>{AR.forms.fields.lastSalary}</th>
+                <th>{pickGendered('lastSalaryField', resolvedGender)}</th>
                 <td colSpan={3}>
                   <PrintValue value={lastSalaryFormatted} />
                 </td>

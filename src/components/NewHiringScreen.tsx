@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   AlertTriangle,
@@ -31,7 +31,10 @@ import {
   generateId,
   generateNextApplicationNumber,
   getTodayISO,
+  normalizeMaritalForGender,
   parseEgyptianNationalId,
+  pickGendered,
+  resolveMaritalOptions,
   validateNationalId,
   validatePassport,
   validatePhone,
@@ -101,7 +104,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [educationLevel, setEducationLevel] = useState('');
   const [foreignBirthDate, setForeignBirthDate] = useState('');
   const [gender, setGender] = useState<GenderType | ''>('');
-  const [maritalStatus, setMaritalStatus] = useState<MaritalStatusType | ''>('');
+  const [maritalStatus, setMaritalStatus] = useState<string>('');
   const [religion, setReligion] = useState<ReligionType | ''>('');
   const [militaryStatus, setMilitaryStatus] = useState<MilitaryStatusType | ''>('');
   const [lastSalary, setLastSalary] = useState('');
@@ -132,6 +135,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     applicationNumber: string;
     personId: string;
     personName: string;
+    personGender?: GenderType;
   } | null>(null);
 
   const parsedNationalId = useMemo(() => {
@@ -180,6 +184,17 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     nationalityType === 'egyptian'
       ? derivedEgyptianGender || matchedPerson?.gender
       : gender || undefined;
+
+  const maritalOptions = useMemo(
+    () => resolveMaritalOptions(effectiveGender),
+    [effectiveGender]
+  );
+
+  useEffect(() => {
+    if (effectiveGender) {
+      setMaritalStatus((prev) => normalizeMaritalForGender(prev, effectiveGender));
+    }
+  }, [effectiveGender]);
 
   const showMilitaryField =
     nationalityType === 'egyptian' && effectiveGender === 'ذكر';
@@ -269,12 +284,12 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       setPreviousJob(found.previousJob);
       setEducationLevel(found.educationLevel || '');
       setForeignBirthDate(found.birthDate || '');
-      setGender(
+      const foundGender: GenderType | undefined =
         found.nationalityType === 'egyptian'
-          ? deriveGenderFromEgyptianId(found.nationalId) || found.gender || ''
-          : found.gender || ''
-      );
-      setMaritalStatus(found.maritalStatus || '');
+          ? deriveGenderFromEgyptianId(found.nationalId) || found.gender
+          : found.gender;
+      setGender(foundGender || '');
+      setMaritalStatus(normalizeMaritalForGender(found.maritalStatus, foundGender));
       setReligion(found.religion || '');
       setMilitaryStatus(
         found.militaryStatus && found.militaryStatus !== AR.hiring.militaryNotRequiredValue
@@ -379,7 +394,10 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     }
 
     if (matchedPerson?.isBannedFromRehire && !rehireExceptionNote.trim()) {
-      nextErrors.rehireExceptionNote = AR.hiring.errors.rehireExceptionRequired;
+      nextErrors.rehireExceptionNote = pickGendered(
+        'rehireExceptionRequired',
+        effectiveGender
+      );
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -426,6 +444,11 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
 
       const parsedLastSalary = lastSalary.trim() ? Number(lastSalary.trim()) : undefined;
 
+      const normalizedMaritalForSave = normalizeMaritalForGender(
+        maritalStatus,
+        resolvedGenderForSave || matchedPerson?.gender
+      );
+
       if (!matchedPerson) {
         personId = generateId();
         personNameForSuccess = fullNameAr.trim();
@@ -442,7 +465,9 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               ? foreignBirthDate.trim()
               : undefined,
           gender: resolvedGenderForSave,
-          maritalStatus: maritalStatus || undefined,
+          maritalStatus: (normalizedMaritalForSave || undefined) as
+            | MaritalStatusType
+            | undefined,
           religion: religion || undefined,
           militaryStatus:
             nationalityType === 'egyptian' && resolvedGenderForSave === 'ذكر'
@@ -504,7 +529,9 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               previousJob: previousJob.trim(),
               educationLevel: educationLevel.trim() || undefined,
               gender: resolvedGenderForSave || old.gender,
-              maritalStatus: maritalStatus || undefined,
+              maritalStatus: (normalizedMaritalForSave || undefined) as
+                | MaritalStatusType
+                | undefined,
               religion: religion || undefined,
               militaryStatus:
                 nationalityType === 'egyptian' && resolvedGenderForSave === 'ذكر'
@@ -592,6 +619,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         applicationNumber: appNumber,
         personId,
         personName: personNameForSuccess,
+        personGender: resolvedGenderForSave || matchedPerson?.gender,
       });
       setLookupExecuted(false);
       setMatchedPerson(null);
@@ -618,7 +646,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                 </div>
                 <div className="text-xs text-emerald-900 mt-0.5 flex flex-wrap items-center gap-2">
                   <span>
-                    {AR.hiring.savedApplicantLabel}{' '}
+                    {pickGendered('savedApplicantLabel', savedSuccessInfo.personGender)}{' '}
                     <strong>{savedSuccessInfo.personName}</strong>
                   </span>
                   <span aria-hidden="true">·</span>
@@ -637,14 +665,14 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                 onClick={() => onOpenPersonProfile(savedSuccessInfo.personId)}
                 className="px-3.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 text-emerald-900 rounded hover:bg-emerald-100/70 transition-colors whitespace-nowrap"
               >
-                {AR.hiring.openPersonFileButton}
+                {pickGendered('openPersonFileButton', savedSuccessInfo.personGender)}
               </button>
               <button
                 type="button"
                 onClick={resetWholeForm}
                 className="px-3.5 py-1.5 text-xs font-semibold bg-[#14476B] text-white rounded hover:bg-[#0F3856] transition-colors whitespace-nowrap"
               >
-                {AR.hiring.registerAnotherButton}
+                {pickGendered('registerAnotherButton', savedSuccessInfo.personGender)}
               </button>
             </div>
           </div>
@@ -700,7 +728,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {AR.hiring.nationalityEgyptian}
+                {`${pickGendered('nationalityEgyptian', effectiveGender)} (الرقم القومي)`}
               </button>
               <button
                 type="button"
@@ -718,7 +746,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {AR.hiring.nationalityForeign}
+                {pickGendered('nationalityForeign', effectiveGender)}
               </button>
             </div>
 
@@ -869,7 +897,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                   <div>
                     <div className="text-sm font-bold text-amber-950">
-                      {AR.hiring.returningBannerTitlePrefix}{' '}
+                      {pickGendered('returningBannerTitlePrefix', effectiveGender)}{' '}
                       <span className="tabular-nums">{matchedPersonPeriods.length}</span>
                       {matchedPersonApplications.length > 0 && (
                         <>
@@ -911,7 +939,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                     <ShieldAlert className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
                     <div>
                       <div className="text-sm font-bold text-red-950">
-                        {AR.hiring.bannedBannerTitle}
+                        {pickGendered('bannedBannerTitle', effectiveGender)}
                       </div>
                       <div className="text-xs text-red-800 mt-0.5">
                         {AR.hiring.bannedReasonPrefix}{' '}
@@ -956,7 +984,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               <UserPlus className="w-4 h-4 text-[#14476B] shrink-0" />
               <div className="text-xs text-slate-800">
                 <strong className="text-[#14476B]">
-                  {AR.hiring.newApplicantNoticeTitle}
+                  {pickGendered('applicantNewBanner', effectiveGender)}
                 </strong>
                 <span className="mx-1.5" aria-hidden="true">·</span>
                 <span>{AR.hiring.newApplicantNoticeHint}</span>
@@ -974,7 +1002,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   <UserPlus className="w-4 h-4 text-[#14476B]" />
                 )}
                 <h3 className="text-sm font-bold text-slate-900">
-                  {AR.hiring.personSectionTitle}
+                  {pickGendered('personSectionTitle', effectiveGender)}
                 </h3>
               </div>
 
@@ -986,7 +1014,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                     onChange={(e) => setUpdateExistingContact(e.target.checked)}
                     className="w-3.5 h-3.5 rounded border-slate-300 text-[#14476B] focus:ring-[#14476B]"
                   />
-                  <span>{AR.hiring.updateContactCheckbox}</span>
+                  <span>{pickGendered('updateContactCheckbox', effectiveGender)}</span>
                 </label>
               )}
             </div>
@@ -1197,13 +1225,11 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                 <select
                   value={maritalStatus}
                   disabled={Boolean(matchedPerson && !updateExistingContact)}
-                  onChange={(e) =>
-                    setMaritalStatus(e.target.value as MaritalStatusType | '')
-                  }
+                  onChange={(e) => setMaritalStatus(e.target.value)}
                   className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
                 >
                   <option value="">{AR.hiring.maritalStatusSelectDefault}</option>
-                  {AR.hiring.maritalStatusOptions.map((m) => (
+                  {maritalOptions.map((m) => (
                     <option key={m} value={m}>
                       {m}
                     </option>
@@ -1255,7 +1281,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {AR.hiring.lastSalaryLabel}
+                  {pickGendered('lastSalaryInputLabel', effectiveGender)}
                 </label>
                 <input
                   type="number"

@@ -27,7 +27,12 @@ import {
   sanitizeCustomValues,
   sanitizePrintSections,
 } from '../services/storageService';
-import { getTodayISO, suggestNextEmployeeCode } from '../utils/validation';
+import {
+  getTodayISO,
+  pickGendered,
+  suggestNextEmployeeCode,
+} from '../utils/validation';
+import { resolvePersonGender } from '../utils/printFormatters';
 import { PrintActionBar } from './forms/PrintActionBar';
 import { AR } from '../strings/ar';
 
@@ -192,6 +197,8 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     setEmployeeCodeInput(String(suggestedCode));
   }, [suggestedCode, applicationId]);
 
+  const personGender = person ? resolvePersonGender(person) : undefined;
+
   if (!application || !person) {
     return null;
   }
@@ -301,7 +308,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
 
     if (personActivePeriod) {
       setStartError(
-        `${AR.workflow.activePersonConflictPrefix} (${personActivePeriod.employeeCode}) ${AR.workflow.activePersonConflictSuffix}`
+        `${pickGendered('workflowActiveConflictPrefix', personGender)} (${personActivePeriod.employeeCode}) ${pickGendered('workflowActiveConflictSuffix', personGender)}`
       );
       return;
     }
@@ -404,7 +411,8 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
             </span>
           </div>
           <div className="text-xs text-slate-600 mt-0.5">
-            المتقدم: <strong>{person.fullNameAr}</strong> · تاريخ التقديم:{' '}
+            {pickGendered('workflowApplicantLabel', personGender)}{' '}
+            <strong>{person.fullNameAr}</strong> · تاريخ التقديم:{' '}
             <span className="tabular-nums">{application.registrationDate}</span>
           </div>
         </div>
@@ -985,9 +993,10 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
             <div className="p-3.5 bg-red-50 border border-red-300 rounded-md flex items-start gap-2.5 text-xs text-red-900">
               <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
               <div className="font-semibold">
-                {AR.workflow.activePersonConflictPrefix} ({personActivePeriod.employeeCode}){' '}
-                منذ <span className="tabular-nums">{personActivePeriod.actualStartDate}</span>{' '}
-                {AR.workflow.activePersonConflictSuffix}
+                {pickGendered('workflowActiveConflictPrefix', personGender)} (
+                {personActivePeriod.employeeCode}) منذ{' '}
+                <span className="tabular-nums">{personActivePeriod.actualStartDate}</span>{' '}
+                {pickGendered('workflowActiveConflictSuffix', personGender)}
               </div>
             </div>
           ) : (

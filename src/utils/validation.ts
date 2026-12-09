@@ -4,6 +4,7 @@ import {
   PersonRecord,
   PrintexDatabase,
 } from '../types/hr';
+import { AR } from '../strings/ar';
 
 const EGYPT_GOVERNORATES: Record<string, string> = {
   '01': 'القاهرة',
@@ -266,3 +267,47 @@ export function formatDateTimeArabic(isoTimestamp?: string): string {
   const mm = String(date.getMinutes()).padStart(2, '0');
   return `${y}-${m}-${d} ${hh}:${mm}`;
 }
+
+const MARITAL_MALE_TO_FEMALE: Record<string, string> = {
+  أعزب: 'آنسة',
+  متزوج: 'متزوجة',
+  مطلق: 'مطلقة',
+  أرمل: 'أرملة',
+};
+
+const MARITAL_FEMALE_TO_MALE: Record<string, string> = {
+  آنسة: 'أعزب',
+  متزوجة: 'متزوج',
+  مطلقة: 'مطلق',
+  أرملة: 'أرمل',
+};
+
+export type GenderedStringKey = keyof typeof AR.gendered;
+
+export function resolveMaritalOptions(gender?: string): readonly string[] {
+  if (gender === 'أنثى') {
+    return AR.hiring.maritalStatusOptionsFemale;
+  }
+  return AR.hiring.maritalStatusOptions;
+}
+
+export function normalizeMaritalForGender(
+  value?: string | null,
+  gender?: string
+): string {
+  const cleaned = typeof value === 'string' ? value.trim() : '';
+  if (!cleaned) return '';
+  if (gender === 'أنثى') {
+    return MARITAL_MALE_TO_FEMALE[cleaned] ?? cleaned;
+  }
+  if (gender === 'ذكر') {
+    return MARITAL_FEMALE_TO_MALE[cleaned] ?? cleaned;
+  }
+  return cleaned;
+}
+
+export function pickGendered(key: GenderedStringKey, gender?: string): string {
+  const entry = AR.gendered[key];
+  return gender === 'أنثى' ? entry.female : entry.male;
+}
+

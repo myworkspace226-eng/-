@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   ArrowRight,
@@ -35,7 +35,10 @@ import {
   formatIdentityDisplay,
   generateId,
   getTodayISO,
+  normalizeMaritalForGender,
   parseEgyptianNationalId,
+  pickGendered,
+  resolveMaritalOptions,
   validateNationalId,
   validatePassport,
   validatePhone,
@@ -118,7 +121,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     previousJob: '',
     educationLevel: '',
     gender: '' as GenderType | '',
-    maritalStatus: '' as MaritalStatusType | '',
+    maritalStatus: '',
     religion: '' as ReligionType | '',
     militaryStatus: '' as MilitaryStatusType | '',
     lastSalary: '',
@@ -325,6 +328,25 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
       : editForm.gender || undefined
     : undefined;
 
+  const editMaritalOptions = useMemo(
+    () => resolveMaritalOptions(editEffectiveGender),
+    [editEffectiveGender]
+  );
+
+  useEffect(() => {
+    if (editingPerson && editEffectiveGender) {
+      setEditForm((prev) => {
+        const normalized = normalizeMaritalForGender(
+          prev.maritalStatus,
+          editEffectiveGender
+        );
+        return normalized === prev.maritalStatus
+          ? prev
+          : { ...prev, maritalStatus: normalized };
+      });
+    }
+  }, [editingPerson, editEffectiveGender]);
+
   const showEditMilitaryField = editingPerson
     ? isMilitaryRequired({
         nationalityType: editingPerson.nationalityType,
@@ -334,6 +356,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     : false;
 
   const openEditPersonModal = (person: PersonRecord) => {
+    const initialGender =
+      person.nationalityType === 'egyptian'
+        ? deriveGenderFromEgyptianId(person.nationalId) || person.gender || ''
+        : person.gender || '';
     setEditingPerson(person);
     setEditForm({
       fullNameAr: person.fullNameAr,
@@ -346,11 +372,11 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
       station: person.station,
       previousJob: person.previousJob,
       educationLevel: person.educationLevel || '',
-      gender:
-        person.nationalityType === 'egyptian'
-          ? deriveGenderFromEgyptianId(person.nationalId) || person.gender || ''
-          : person.gender || '',
-      maritalStatus: person.maritalStatus || '',
+      gender: initialGender,
+      maritalStatus: normalizeMaritalForGender(
+        person.maritalStatus,
+        initialGender || undefined
+      ),
       religion: person.religion || '',
       militaryStatus:
         person.militaryStatus && person.militaryStatus !== AR.hiring.militaryNotRequiredValue
@@ -495,7 +521,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
               previousJob: editForm.previousJob.trim(),
               educationLevel: editForm.educationLevel.trim() || undefined,
               gender: nextGender,
-              maritalStatus: editForm.maritalStatus || undefined,
+              maritalStatus: (normalizeMaritalForGender(
+                editForm.maritalStatus,
+                nextGender
+              ) || undefined) as MaritalStatusType | undefined,
               religion: editForm.religion || undefined,
               militaryStatus: nextMilitary,
               lastSalary: nextLastSalary,
@@ -671,6 +700,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   };
 
   if (selectedPerson) {
+    const selectedPersonGender = resolvePersonGender(selectedPerson);
     return (
       <div className="space-y-4 max-w-6xl">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -766,7 +796,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
             <ShieldAlert className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
             <div className="text-xs">
               <div className="font-bold text-red-950">
-                {AR.people.profile.bannedTitle}
+                {pickGendered('peopleBannedTitle', selectedPersonGender)}
               </div>
               <div className="text-red-800 mt-0.5">
                 {AR.people.profile.bannedReasonPrefix}{' '}
@@ -813,8 +843,8 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
               )}
               <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded font-medium text-slate-700">
                 {selectedPerson.nationalityType === 'egyptian'
-                  ? AR.people.profile.nationalityEgyptian
-                  : `${AR.people.profile.nationalityForeignPrefix} (${
+                  ? pickGendered('nationalityEgyptian', selectedPersonGender)
+                  : `${pickGendered('nationalityForeignShort', selectedPersonGender)} (${
                       selectedPerson.passportCountry || AR.common.dash
                     })`}
               </span>
@@ -858,7 +888,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
             <div>
               <div className="text-slate-500">{AR.people.profile.maritalStatusLabel}</div>
               <div className="font-semibold text-slate-900 mt-0.5">
-                {selectedPerson.maritalStatus || AR.common.dash}
+                {normalizeMaritalForGender(
+                  selectedPerson.maritalStatus,
+                  selectedPersonGender
+                ) || AR.common.dash}
               </div>
             </div>
             <div>
@@ -880,7 +913,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
               </div>
             </div>
             <div>
-              <div className="text-slate-500">{AR.people.profile.lastSalaryLabel}</div>
+              <div className="text-slate-500">
+                {pickGendered('lastSalaryField', selectedPersonGender)}
+              </div>
               <div className="font-semibold text-slate-900 tabular-nums mt-0.5">
                 {selectedPerson.lastSalary !== undefined
                   ? `${selectedPerson.lastSalary} ${AR.common.egp}`
@@ -1440,13 +1475,13 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       onChange={(e) =>
                         setEditForm({
                           ...editForm,
-                          maritalStatus: e.target.value as MaritalStatusType | '',
+                          maritalStatus: e.target.value,
                         })
                       }
                       className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                     >
                       <option value="">{AR.hiring.maritalStatusSelectDefault}</option>
-                      {AR.hiring.maritalStatusOptions.map((m) => (
+                      {editMaritalOptions.map((m) => (
                         <option key={m} value={m}>
                           {m}
                         </option>
@@ -1703,7 +1738,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       onChange={(e) => setBanOnExit(e.target.checked)}
                       className="w-3.5 h-3.5 rounded border-slate-300 text-red-700"
                     />
-                    <span>{AR.people.profile.endServiceModal.banOnExitLabel}</span>
+                    <span>
+                      {pickGendered('peopleEndServiceBanLabel', selectedPersonGender)}
+                    </span>
                   </label>
                   {banOnExit && (
                     <input
@@ -1753,7 +1790,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                     {quickCompleteTarget.person.fullNameAr}
                   </h3>
                   <p className="text-[11px] text-amber-900 mt-0.5">
-                    {AR.people.profile.quickCompleteHint}
+                    {pickGendered(
+                      'peopleQuickCompleteHint',
+                      resolvePersonGender(quickCompleteTarget.person)
+                    )}
                   </p>
                 </div>
                 <button
@@ -2231,6 +2271,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                     (b.registrationDate || '').localeCompare(a.registrationDate || '')
                   )[0];
                   const rowMissing = missingInfoByPerson.get(person.id);
+                  const rowGender = resolvePersonGender(person);
 
                   return (
                     <tr
@@ -2296,7 +2337,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded">
-                              {AR.people.table.statusRegistered}
+                              {pickGendered('peopleStatusRegistered', rowGender)}
                             </span>
                           )}
                           {rowMissing?.isMissing && (
@@ -2309,12 +2350,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           )}
                           {person.isBannedFromRehire && (
                             <span className="px-2 py-0.5 bg-red-50 text-red-800 border border-red-200 rounded">
-                              {AR.people.table.statusBannedBadge}
+                              {pickGendered('peopleBannedBadge', rowGender)}
                             </span>
                           )}
                           {person.archived && (
                             <span className="px-2 py-0.5 bg-slate-200 text-slate-700 border border-slate-300 rounded">
-                              {AR.people.table.statusArchivedBadge}
+                              {pickGendered('peopleArchivedBadge', rowGender)}
                             </span>
                           )}
                         </div>

@@ -142,6 +142,7 @@ export const AR = {
     maritalStatusLabel: 'الحالة الاجتماعية',
     maritalStatusSelectDefault: '-- اختر الحالة الاجتماعية --',
     maritalStatusOptions: ['أعزب', 'متزوج', 'مطلق', 'أرمل'] as const,
+    maritalStatusOptionsFemale: ['آنسة', 'متزوجة', 'مطلقة', 'أرملة'] as const,
     religionLabel: 'الديانة',
     religionSelectDefault: '-- اختر الديانة --',
     religionOptions: ['مسلم', 'مسيحي', 'أخرى'] as const,
@@ -203,6 +204,78 @@ export const AR = {
         'هذا المتقدم محظور من إعادة التعيين؛ لا يمكن الحفظ دون كتابة موافقة استثنائية صريحة.',
       imageCompressFallback: 'تعذر تجهيز الصورة المرفقة.',
       saveFallback: 'تعذر حفظ طلب التعيين. تأكد من صلاحيات مجلد البيانات.',
+    },
+  },
+
+  gendered: {
+    nationalityEgyptian: { male: 'مصري', female: 'مصرية' },
+    nationalityForeign: {
+      male: 'أجنبي (جواز السفر + دولة الإصدار)',
+      female: 'أجنبية (جواز السفر + دولة الإصدار)',
+    },
+    nationalityForeignShort: { male: 'أجنبي', female: 'أجنبية' },
+    applicantNewBanner: {
+      male: 'متقدم جديد غير مسجل سابقًا',
+      female: 'متقدمة جديدة غير مسجلة سابقًا',
+    },
+    signatureLine: {
+      male: 'توقيع العامل / المتقدم',
+      female: 'توقيع العاملة / المتقدمة',
+    },
+    savedApplicantLabel: { male: 'المتقدم:', female: 'المتقدمة:' },
+    openPersonFileButton: { male: 'فتح ملف العامل', female: 'فتح ملف العاملة' },
+    registerAnotherButton: { male: 'قيد متقدم آخر', female: 'قيد متقدمة أخرى' },
+    returningBannerTitlePrefix: {
+      male: 'سبق له العمل أو التقديم بالمصنع — عدد فترات العمل:',
+      female: 'سبق لها العمل أو التقديم بالمصنع — عدد فترات العمل:',
+    },
+    bannedBannerTitle: {
+      male: 'تنبيه هام: هذا الشخص محظور من إعادة التعيين',
+      female: 'تنبيه هام: هذه المتقدمة محظورة من إعادة التعيين',
+    },
+    personSectionTitle: {
+      male: '2. البيانات الأساسية للمتقدم',
+      female: '2. البيانات الأساسية للمتقدمة',
+    },
+    updateContactCheckbox: {
+      male: 'تعديل بيانات الاتصال والعنوان في ملفه الحالي',
+      female: 'تعديل بيانات الاتصال والعنوان في ملفها الحالي',
+    },
+    lastSalaryInputLabel: {
+      male: 'آخر أجر تقاضاه (ج.م)',
+      female: 'آخر أجر تقاضته (ج.م)',
+    },
+    lastSalaryField: {
+      male: 'آخر أجر تقاضاه',
+      female: 'آخر أجر تقاضته',
+    },
+    rehireExceptionRequired: {
+      male: 'هذا المتقدم محظور من إعادة التعيين؛ لا يمكن الحفظ دون كتابة موافقة استثنائية صريحة.',
+      female: 'هذه المتقدمة محظورة من إعادة التعيين؛ لا يمكن الحفظ دون كتابة موافقة استثنائية صريحة.',
+    },
+    workflowApplicantLabel: { male: 'المتقدم:', female: 'المتقدمة:' },
+    workflowActiveConflictPrefix: {
+      male: 'لا يمكن تسجيل المباشرة: هذا العامل على رأس العمل حاليًا بكود',
+      female: 'لا يمكن تسجيل المباشرة: هذه العاملة على رأس العمل حاليًا بكود',
+    },
+    workflowActiveConflictSuffix: {
+      male: '— يجب إنهاء خدمته أولًا قبل فتح فترة عمل جديدة.',
+      female: '— يجب إنهاء خدمتها أولًا قبل فتح فترة عمل جديدة.',
+    },
+    peopleBannedTitle: {
+      male: 'محظور من إعادة التعيين',
+      female: 'محظورة من إعادة التعيين',
+    },
+    peopleBannedBadge: { male: 'محظور', female: 'محظورة' },
+    peopleArchivedBadge: { male: 'مؤرشف', female: 'مؤرشفة' },
+    peopleStatusRegistered: { male: 'مسجل', female: 'مسجلة' },
+    peopleQuickCompleteHint: {
+      male: 'تظهر هنا الحقول الناقصة فقط لهذا العامل لتسهيل استكمالها بسرعة.',
+      female: 'تظهر هنا الحقول الناقصة فقط لهذه العاملة لتسهيل استكمالها بسرعة.',
+    },
+    peopleEndServiceBanLabel: {
+      male: 'حظر هذا العامل من إعادة التعيين مستقبلًا',
+      female: 'حظر هذه العاملة من إعادة التعيين مستقبلًا',
     },
   },
 
@@ -834,7 +907,7 @@ export const AR = {
   },
 
   forms: {
-    versionLabel: '1.6.0',
+    versionLabel: '1.6.1',
     currencyWord: 'جنيه مصري',
     phonePrefix: 'هاتف:',
     continuationBadge: 'تابع',

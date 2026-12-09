@@ -100,7 +100,39 @@ const EGYPT_GOVERNORATES = {
 const VALID_GENDERS = new Set(['ذكر', 'أنثى']);
 const VALID_CATEGORIES = new Set(['عامل', 'موظف']);
 const VALID_RELIGIONS = new Set(['مسلم', 'مسيحي', 'أخرى']);
-const VALID_MARITAL = new Set(['أعزب', 'متزوج', 'مطلق', 'أرمل']);
+const VALID_MARITAL = new Set([
+  'أعزب',
+  'متزوج',
+  'مطلق',
+  'أرمل',
+  'آنسة',
+  'متزوجة',
+  'مطلقة',
+  'أرملة',
+]);
+const MARITAL_MALE_TO_FEMALE = {
+  أعزب: 'آنسة',
+  متزوج: 'متزوجة',
+  مطلق: 'مطلقة',
+  أرمل: 'أرملة',
+};
+const MARITAL_FEMALE_TO_MALE = {
+  آنسة: 'أعزب',
+  متزوجة: 'متزوج',
+  مطلقة: 'مطلق',
+  أرملة: 'أرمل',
+};
+function normalizeMaritalForGender(value, gender) {
+  const cleaned = typeof value === 'string' ? value.trim() : '';
+  if (!cleaned) return '';
+  if (gender === 'أنثى') {
+    return MARITAL_MALE_TO_FEMALE[cleaned] || cleaned;
+  }
+  if (gender === 'ذكر') {
+    return MARITAL_FEMALE_TO_MALE[cleaned] || cleaned;
+  }
+  return cleaned;
+}
 const VALID_MILITARY = new Set([
   'أدى الخدمة',
   'معاف',
@@ -656,7 +688,7 @@ function parseAndValidateExcelBuffer(buffer, db) {
       if (!VALID_MARITAL.has(rawMaritalInput)) {
         errors.push(`قيمة الحالة الاجتماعية غير صالحة (${rawMaritalInput}).`);
       } else {
-        maritalStatus = rawMaritalInput;
+        maritalStatus = normalizeMaritalForGender(rawMaritalInput, gender);
       }
     }
 
