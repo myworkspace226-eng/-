@@ -99,6 +99,7 @@ export interface ApplicationRecord {
   attachments: AttachmentRecord[];
   // Link to resulting employment period
   employmentPeriodId?: string;
+  customValues?: Record<string, string>;
   archived?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -159,6 +160,45 @@ export interface LetterheadSettings {
 
 export type FormId = 'hiring';
 
+export interface PrintTheme {
+  fontSheetPt?: number;
+  fontTablePt?: number;
+  fontBarPt?: number;
+  fontSigTitlePt?: number;
+  fontFooterPt?: number;
+  fontNotesPt?: number;
+  sigBoxHeightMm?: number;
+  workerBoxHeightMm?: number;
+  notesBlankHeightMm?: number;
+  salaryMinHeightMm?: number;
+  sheetPaddingPx?: number;
+  sectionGapPx?: number;
+  cellPaddingPx?: number;
+  sigGapPx?: number;
+  colorNavy?: string;
+  colorHeaderBg?: string;
+  colorBorder?: string;
+  colorText?: string;
+}
+
+export type ResolvedPrintTheme = Required<PrintTheme>;
+
+export type CustomFieldType = 'text' | 'number' | 'date';
+export type CustomSectionColumns = 2 | 4;
+
+export interface CustomField {
+  id: string;
+  label: string;
+  type: CustomFieldType;
+}
+
+export interface CustomSection {
+  id: string;
+  title: string;
+  columns: CustomSectionColumns;
+  fields: CustomField[];
+}
+
 export type PrintActionResult =
   | { status: 'printed' }
   | { status: 'saved'; filePath: string }
@@ -181,6 +221,8 @@ export interface AppSettings {
   lastAutoBackupDate?: string;
   companyHeader: CompanyHeaderSettings;
   letterhead?: LetterheadSettings;
+  printTheme?: PrintTheme;
+  customSections?: CustomSection[];
 }
 
 export interface PrintexDatabase {

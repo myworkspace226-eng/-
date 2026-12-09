@@ -7,6 +7,8 @@ import {
   Briefcase,
   XCircle,
   Clock,
+  Layers,
+  Save,
 } from 'lucide-react';
 import {
   ApplicationCategory,
@@ -20,9 +22,55 @@ import {
   startEmploymentPeriod,
   updateApplicationSalary,
 } from '../services/hrOperations';
+import {
+  MAX_CUSTOM_VALUE_LEN,
+  sanitizeCustomValues,
+  sanitizePrintSections,
+} from '../services/storageService';
 import { getTodayISO, suggestNextEmployeeCode } from '../utils/validation';
 import { PrintActionBar } from './forms/PrintActionBar';
 import { AR } from '../strings/ar';
+
+export function updateApplicationCustomValues(
+  db: PrintexDatabase,
+  applicationId: string,
+  displayedFieldIds: string[],
+  draftValues: Record<string, string>
+): PrintexDatabase {
+  const existingApp = db.applications.find((a) => a.id === applicationId);
+  if (!existingApp) {
+    throw new Error('الطلب المطلوب غير موجود.');
+  }
+
+  const merged: Record<string, string> = {
+    ...sanitizeCustomValues(existingApp.customValues),
+  };
+
+  for (const fieldId of displayedFieldIds) {
+    const raw = draftValues[fieldId] ?? '';
+    const cleaned = raw.trim().slice(0, MAX_CUSTOM_VALUE_LEN);
+    if (cleaned) {
+      merged[fieldId] = cleaned;
+    } else {
+      delete merged[fieldId];
+    }
+  }
+
+  const now = new Date().toISOString();
+  return {
+    ...db,
+    lastModified: now,
+    applications: db.applications.map((a) =>
+      a.id === applicationId
+        ? {
+            ...a,
+            customValues: merged,
+            updatedAt: now,
+          }
+        : a
+    ),
+  };
+}
 
 interface ApplicationWorkflowPanelProps {
   db: PrintexDatabase;
@@ -94,6 +142,23 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   const [startError, setStartError] = useState<string | null>(null);
   const [isStartingWork, setIsStartingWork] = useState(false);
 
+  // Custom Sections Values State
+  const safeCustomSections = useMemo(
+    () =>
+      sanitizePrintSections(db.settings.customSections).filter(
+        (s) => s.fields.length > 0
+      ),
+    [db.settings.customSections]
+  );
+  const displayedFieldIds = useMemo(
+    () => safeCustomSections.flatMap((s) => s.fields.map((f) => f.id)),
+    [safeCustomSections]
+  );
+  const [customValuesDraft, setCustomValuesDraft] = useState<Record<string, string>>({});
+  const [isSavingCustomValues, setIsSavingCustomValues] = useState(false);
+  const [customValuesSavedMsg, setCustomValuesSavedMsg] = useState(false);
+  const [customValuesErr, setCustomValuesErr] = useState<string | null>(null);
+
   useEffect(() => {
     if (!application) return;
     if (application.status === 'مرفوض' || application.status === 'لم يحضر') {
@@ -118,7 +183,10 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     setSalaryEditError(null);
     setSalaryEditSavedMsg(false);
     setStartError(null);
-  }, [application?.id, application?.status, application?.monthlySalary]);
+    setCustomValuesDraft(sanitizeCustomValues(application.customValues));
+    setCustomValuesSavedMsg(false);
+    setCustomValuesErr(null);
+  }, [application?.id, application?.status, application?.monthlySalary, application?.customValues]);
 
   useEffect(() => {
     setEmployeeCodeInput(String(suggestedCode));
@@ -272,6 +340,43 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     }
   };
 
+  const commitCustomValues = async (draftToCommit: Record<string, string>) => {
+    if (isReadOnly || isSavingCustomValues) return;
+    setIsSavingCustomValues(true);
+    setCustomValuesErr(null);
+    setCustomValuesSavedMsg(false);
+    try {
+      const nextDb = updateApplicationCustomValues(
+        db,
+        application.id,
+        displayedFieldIds,
+        draftToCommit
+      );
+      await onCommitDatabase(nextDb);
+      setCustomValuesSavedMsg(true);
+    } catch (err) {
+      setCustomValuesErr(
+        err instanceof Error ? err.message : 'تعذر حفظ القيم المخصصة.'
+      );
+    } finally {
+      setIsSavingCustomValues(false);
+    }
+  };
+
+  const handleSaveCustomValuesSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await commitCustomValues(customValuesDraft);
+  };
+
+  const handleCustomFieldBlur = async (fieldId: string) => {
+    if (isReadOnly || isSavingCustomValues) return;
+    const savedVal = (application.customValues?.[fieldId] ?? '').trim();
+    const draftVal = (customValuesDraft[fieldId] ?? '').trim().slice(0, MAX_CUSTOM_VALUE_LEN);
+    if (savedVal !== draftVal) {
+      await commitCustomValues(customValuesDraft);
+    }
+  };
+
   const getStatusBadge = (status: ApplicationRecord['status']) => {
     switch (status) {
       case 'باشر':
@@ -321,6 +426,109 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
           onCommitDatabase={onCommitDatabase}
           compact
         />
+      )}
+
+      {/* Custom Hiring Form Sections Inputs (when defined in Settings) */}
+      {safeCustomSections.length > 0 && (
+        <form
+          onSubmit={handleSaveCustomValuesSubmit}
+          className="bg-white border border-slate-200 rounded-md p-4 space-y-3"
+        >
+          <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
+            <Layers className="w-4 h-4 text-[#14476B]" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {AR.workflow.customSectionsTitle}
+            </h3>
+          </div>
+
+          <div className="space-y-3">
+            {safeCustomSections.map((section) => (
+              <div
+                key={section.id}
+                className="border border-slate-200 rounded overflow-hidden"
+              >
+                <div className="bg-[#14476B] text-white px-3 py-1.5 text-xs font-bold">
+                  {section.title}
+                </div>
+                <div
+                  className={`p-3 grid gap-3 ${
+                    section.columns === 4 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  {section.fields.map((field) => {
+                    const inputId = `custom-field-${application.id}-${field.id}`;
+                    const fieldVal = customValuesDraft[field.id] ?? '';
+                    return (
+                      <div key={field.id}>
+                        <label
+                          htmlFor={inputId}
+                          className="block text-xs font-semibold text-slate-700 mb-1"
+                        >
+                          {field.label}
+                        </label>
+                        <input
+                          id={inputId}
+                          type={field.type}
+                          maxLength={MAX_CUSTOM_VALUE_LEN}
+                          value={fieldVal}
+                          disabled={isReadOnly}
+                          placeholder={
+                            field.type === 'text'
+                              ? AR.workflow.customSectionsEmptyPlaceholder
+                              : undefined
+                          }
+                          onChange={(e) => {
+                            const nextVal = e.target.value.slice(0, MAX_CUSTOM_VALUE_LEN);
+                            setCustomValuesDraft((prev) => ({
+                              ...prev,
+                              [field.id]: nextVal,
+                            }));
+                            setCustomValuesSavedMsg(false);
+                            setCustomValuesErr(null);
+                          }}
+                          onBlur={() => handleCustomFieldBlur(field.id)}
+                          className={`w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100 disabled:text-slate-500 ${
+                            field.type === 'number'
+                              ? 'tabular-nums ltr-field text-right'
+                              : field.type === 'date'
+                                ? 'tabular-nums'
+                                : ''
+                          }`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {customValuesErr && (
+            <p className="text-xs font-medium text-red-700">{customValuesErr}</p>
+          )}
+          {customValuesSavedMsg && (
+            <div className="px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-800">
+              {AR.workflow.customSectionsSavedNotice}
+            </div>
+          )}
+
+          {!isReadOnly && (
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={isSavingCustomValues}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] disabled:opacity-50 rounded transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>
+                  {isSavingCustomValues
+                    ? AR.common.saving
+                    : AR.workflow.customSectionsSaveButton}
+                </span>
+              </button>
+            </div>
+          )}
+        </form>
       )}
 
       {/* Already Started State + Editable Salary Anytime */}

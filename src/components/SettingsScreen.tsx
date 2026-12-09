@@ -17,6 +17,8 @@ import {
 } from '../types/hr';
 import { SettingsDataSection } from './SettingsDataSection';
 import { SettingsLetterheadSection } from './SettingsLetterheadSection';
+import { PrintThemeSection } from './PrintThemeSection';
+import { CustomSectionsSection } from './CustomSectionsSection';
 import { ImportWorkersSection } from './ImportWorkersSection';
 import { AR } from '../strings/ar';
 
@@ -220,6 +222,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
       {/* Official Letterhead Contact Details */}
       <SettingsLetterheadSection
+        db={db}
+        isReadOnly={isReadOnly}
+        onCommitDatabase={onCommitDatabase}
+      />
+
+      {/* Print Sheet Customization Studio */}
+      <PrintThemeSection
+        db={db}
+        isReadOnly={isReadOnly}
+        onCommitDatabase={onCommitDatabase}
+      />
+
+      {/* Custom Hiring Form Sections Manager */}
+      <CustomSectionsSection
         db={db}
         isReadOnly={isReadOnly}
         onCommitDatabase={onCommitDatabase}

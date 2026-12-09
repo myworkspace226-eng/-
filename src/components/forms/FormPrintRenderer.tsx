@@ -1,9 +1,11 @@
 import React from 'react';
 import {
   ApplicationRecord,
+  CustomSection,
   EmploymentPeriodRecord,
   FormId,
   PersonRecord,
+  PrintTheme,
   PrintexDatabase,
 } from '../../types/hr';
 import { AR } from '../../strings/ar';
@@ -78,6 +80,8 @@ interface FormPrintRendererProps {
   formId: FormId | string;
   recordId: string;
   printedAt?: string;
+  theme?: PrintTheme;
+  customSections?: CustomSection[];
 }
 
 export const FormPrintRenderer: React.FC<FormPrintRendererProps> = ({
@@ -85,6 +89,8 @@ export const FormPrintRenderer: React.FC<FormPrintRendererProps> = ({
   formId,
   recordId,
   printedAt,
+  theme,
+  customSections,
 }) => {
   const resolved = resolveFormRecords(db, formId, recordId);
 
@@ -110,6 +116,8 @@ export const FormPrintRenderer: React.FC<FormPrintRendererProps> = ({
       period={period}
       letterhead={letterhead}
       printedAt={printedAt}
+      theme={theme ?? db.settings.printTheme}
+      customSections={customSections ?? db.settings.customSections}
     />
   );
 };

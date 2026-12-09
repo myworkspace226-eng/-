@@ -307,6 +307,8 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
               formId={formId}
               recordId={recordId}
               printedAt={printedAt}
+              theme={db.settings.printTheme}
+              customSections={db.settings.customSections}
             />
           </div>
         </div>

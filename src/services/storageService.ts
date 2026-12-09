@@ -2,17 +2,336 @@ import {
   AutoBackupResult,
   BackupCreateResult,
   BackupInspectionResult,
+  CustomField,
+  CustomFieldType,
+  CustomSection,
+  CustomSectionColumns,
   FormId,
   LoadDatabaseResult,
   MoveDataFolderResult,
   PrintActionResult,
+  PrintTheme,
   PrintexDatabase,
+  ResolvedPrintTheme,
   RestoreBackupResult,
   StorageInfo,
   WipeDataResult,
 } from '../types/hr';
 import { DEFAULT_LETTERHEAD } from '../utils/printFormatters';
 import { AR } from '../strings/ar';
+
+export const PRINT_THEME_DEFAULTS: ResolvedPrintTheme = {
+  fontSheetPt: 10,
+  fontTablePt: 10,
+  fontBarPt: 11,
+  fontSigTitlePt: 10,
+  fontFooterPt: 9,
+  fontNotesPt: 10,
+  sigBoxHeightMm: 25,
+  workerBoxHeightMm: 18,
+  notesBlankHeightMm: 14,
+  salaryMinHeightMm: 12,
+  sheetPaddingPx: 0,
+  sectionGapPx: 8,
+  cellPaddingPx: 5,
+  sigGapPx: 6,
+  colorNavy: '#14476B',
+  colorHeaderBg: '#f8fafc',
+  colorBorder: '#cbd5e1',
+  colorText: '#0f172a',
+};
+
+export const PRINT_THEME_LIMITS = {
+  fontSheetPt: { min: 6, max: 16 },
+  fontTablePt: { min: 6, max: 16 },
+  fontBarPt: { min: 6, max: 16 },
+  fontSigTitlePt: { min: 6, max: 16 },
+  fontFooterPt: { min: 6, max: 16 },
+  fontNotesPt: { min: 6, max: 16 },
+  sigBoxHeightMm: { min: 5, max: 60 },
+  workerBoxHeightMm: { min: 5, max: 60 },
+  notesBlankHeightMm: { min: 5, max: 60 },
+  salaryMinHeightMm: { min: 5, max: 60 },
+  sheetPaddingPx: { min: 0, max: 12 },
+  sectionGapPx: { min: 0, max: 16 },
+  cellPaddingPx: { min: 0, max: 12 },
+  sigGapPx: { min: 0, max: 16 },
+} as const;
+
+export type PrintThemeNumericKey = keyof typeof PRINT_THEME_LIMITS;
+export type PrintThemeColorKey = 'colorNavy' | 'colorHeaderBg' | 'colorBorder' | 'colorText';
+
+const STRICT_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function clampThemeNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const num = typeof value === 'number' ? value : Number.NaN;
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+function sanitizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return STRICT_HEX_COLOR_RE.test(trimmed) ? trimmed : fallback;
+}
+
+export function sanitizePrintTheme(input?: PrintTheme | null): ResolvedPrintTheme {
+  const src: Partial<PrintTheme> = input && typeof input === 'object' ? input : {};
+  return {
+    fontSheetPt: clampThemeNumber(
+      src.fontSheetPt,
+      PRINT_THEME_LIMITS.fontSheetPt.min,
+      PRINT_THEME_LIMITS.fontSheetPt.max,
+      PRINT_THEME_DEFAULTS.fontSheetPt
+    ),
+    fontTablePt: clampThemeNumber(
+      src.fontTablePt,
+      PRINT_THEME_LIMITS.fontTablePt.min,
+      PRINT_THEME_LIMITS.fontTablePt.max,
+      PRINT_THEME_DEFAULTS.fontTablePt
+    ),
+    fontBarPt: clampThemeNumber(
+      src.fontBarPt,
+      PRINT_THEME_LIMITS.fontBarPt.min,
+      PRINT_THEME_LIMITS.fontBarPt.max,
+      PRINT_THEME_DEFAULTS.fontBarPt
+    ),
+    fontSigTitlePt: clampThemeNumber(
+      src.fontSigTitlePt,
+      PRINT_THEME_LIMITS.fontSigTitlePt.min,
+      PRINT_THEME_LIMITS.fontSigTitlePt.max,
+      PRINT_THEME_DEFAULTS.fontSigTitlePt
+    ),
+    fontFooterPt: clampThemeNumber(
+      src.fontFooterPt,
+      PRINT_THEME_LIMITS.fontFooterPt.min,
+      PRINT_THEME_LIMITS.fontFooterPt.max,
+      PRINT_THEME_DEFAULTS.fontFooterPt
+    ),
+    fontNotesPt: clampThemeNumber(
+      src.fontNotesPt,
+      PRINT_THEME_LIMITS.fontNotesPt.min,
+      PRINT_THEME_LIMITS.fontNotesPt.max,
+      PRINT_THEME_DEFAULTS.fontNotesPt
+    ),
+    sigBoxHeightMm: clampThemeNumber(
+      src.sigBoxHeightMm,
+      PRINT_THEME_LIMITS.sigBoxHeightMm.min,
+      PRINT_THEME_LIMITS.sigBoxHeightMm.max,
+      PRINT_THEME_DEFAULTS.sigBoxHeightMm
+    ),
+    workerBoxHeightMm: clampThemeNumber(
+      src.workerBoxHeightMm,
+      PRINT_THEME_LIMITS.workerBoxHeightMm.min,
+      PRINT_THEME_LIMITS.workerBoxHeightMm.max,
+      PRINT_THEME_DEFAULTS.workerBoxHeightMm
+    ),
+    notesBlankHeightMm: clampThemeNumber(
+      src.notesBlankHeightMm,
+      PRINT_THEME_LIMITS.notesBlankHeightMm.min,
+      PRINT_THEME_LIMITS.notesBlankHeightMm.max,
+      PRINT_THEME_DEFAULTS.notesBlankHeightMm
+    ),
+    salaryMinHeightMm: clampThemeNumber(
+      src.salaryMinHeightMm,
+      PRINT_THEME_LIMITS.salaryMinHeightMm.min,
+      PRINT_THEME_LIMITS.salaryMinHeightMm.max,
+      PRINT_THEME_DEFAULTS.salaryMinHeightMm
+    ),
+    sheetPaddingPx: clampThemeNumber(
+      src.sheetPaddingPx,
+      PRINT_THEME_LIMITS.sheetPaddingPx.min,
+      PRINT_THEME_LIMITS.sheetPaddingPx.max,
+      PRINT_THEME_DEFAULTS.sheetPaddingPx
+    ),
+    sectionGapPx: clampThemeNumber(
+      src.sectionGapPx,
+      PRINT_THEME_LIMITS.sectionGapPx.min,
+      PRINT_THEME_LIMITS.sectionGapPx.max,
+      PRINT_THEME_DEFAULTS.sectionGapPx
+    ),
+    cellPaddingPx: clampThemeNumber(
+      src.cellPaddingPx,
+      PRINT_THEME_LIMITS.cellPaddingPx.min,
+      PRINT_THEME_LIMITS.cellPaddingPx.max,
+      PRINT_THEME_DEFAULTS.cellPaddingPx
+    ),
+    sigGapPx: clampThemeNumber(
+      src.sigGapPx,
+      PRINT_THEME_LIMITS.sigGapPx.min,
+      PRINT_THEME_LIMITS.sigGapPx.max,
+      PRINT_THEME_DEFAULTS.sigGapPx
+    ),
+    colorNavy: sanitizeHexColor(src.colorNavy, PRINT_THEME_DEFAULTS.colorNavy),
+    colorHeaderBg: sanitizeHexColor(src.colorHeaderBg, PRINT_THEME_DEFAULTS.colorHeaderBg),
+    colorBorder: sanitizeHexColor(src.colorBorder, PRINT_THEME_DEFAULTS.colorBorder),
+    colorText: sanitizeHexColor(src.colorText, PRINT_THEME_DEFAULTS.colorText),
+  };
+}
+
+export function buildPrintThemeCssVars(theme?: PrintTheme | null): Record<string, string> {
+  const safe = sanitizePrintTheme(theme);
+  return {
+    '--hr-font-sheet': `${safe.fontSheetPt}pt`,
+    '--hr-font-table': `${safe.fontTablePt}pt`,
+    '--hr-font-bar': `${safe.fontBarPt}pt`,
+    '--hr-font-sig-title': `${safe.fontSigTitlePt}pt`,
+    '--hr-font-footer': `${safe.fontFooterPt}pt`,
+    '--hr-font-notes': `${safe.fontNotesPt}pt`,
+    '--hr-sig-box-height': `${safe.sigBoxHeightMm}mm`,
+    '--hr-worker-box-height': `${safe.workerBoxHeightMm}mm`,
+    '--hr-notes-blank-height': `${safe.notesBlankHeightMm}mm`,
+    '--hr-salary-min-height': `${safe.salaryMinHeightMm}mm`,
+    '--hr-sheet-padding': `${safe.sheetPaddingPx}px`,
+    '--hr-section-gap': `${safe.sectionGapPx}px`,
+    '--hr-cell-padding': `${safe.cellPaddingPx}px`,
+    '--hr-sig-gap': `${safe.sigGapPx}px`,
+    '--hr-color-navy': safe.colorNavy,
+    '--hr-color-header-bg': safe.colorHeaderBg,
+    '--hr-color-border': safe.colorBorder,
+    '--hr-color-text': safe.colorText,
+  };
+}
+
+export const MAX_CUSTOM_SECTIONS = 8;
+export const MAX_CUSTOM_FIELDS_PER_SECTION = 12;
+export const MAX_CUSTOM_LABEL_LEN = 60;
+export const MAX_CUSTOM_VALUE_LEN = 200;
+const SAFE_CUSTOM_ID_RE = /^[a-zA-Z0-9_-]{1,40}$/;
+
+function sanitizeCustomId(
+  rawId: unknown,
+  prefix: string,
+  usedIds: Set<string>,
+  seedIndex: number
+): string {
+  if (typeof rawId === 'string') {
+    const trimmed = rawId.trim();
+    if (SAFE_CUSTOM_ID_RE.test(trimmed) && !usedIds.has(trimmed)) {
+      usedIds.add(trimmed);
+      return trimmed;
+    }
+  }
+  let counter = seedIndex + 1;
+  let candidate = `${prefix}_${counter}`;
+  while (usedIds.has(candidate) || candidate.length > 40) {
+    counter += 1;
+    candidate = `${prefix}_${counter}`;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
+
+export function sanitizePrintSections(input?: unknown): CustomSection[] {
+  if (!Array.isArray(input)) return [];
+
+  const usedSectionIds = new Set<string>();
+  const usedFieldIds = new Set<string>();
+  const cleanSections: CustomSection[] = [];
+
+  for (let sIdx = 0; sIdx < input.length; sIdx += 1) {
+    if (cleanSections.length >= MAX_CUSTOM_SECTIONS) break;
+
+    const rawSection = input[sIdx];
+    if (!rawSection || typeof rawSection !== 'object' || Array.isArray(rawSection)) {
+      continue;
+    }
+
+    const src = rawSection as Record<string, unknown>;
+    const title =
+      typeof src.title === 'string' ? src.title.trim().slice(0, MAX_CUSTOM_LABEL_LEN) : '';
+    if (!title) continue;
+
+    const columns: CustomSectionColumns =
+      src.columns === 2 || src.columns === 4 ? src.columns : 4;
+    const sectionId = sanitizeCustomId(src.id, 'sec', usedSectionIds, sIdx);
+
+    const rawFields = Array.isArray(src.fields) ? src.fields : [];
+    const cleanFields: CustomField[] = [];
+
+    for (let fIdx = 0; fIdx < rawFields.length; fIdx += 1) {
+      if (cleanFields.length >= MAX_CUSTOM_FIELDS_PER_SECTION) break;
+
+      const rawField = rawFields[fIdx];
+      if (!rawField || typeof rawField !== 'object' || Array.isArray(rawField)) {
+        continue;
+      }
+
+      const fSrc = rawField as Record<string, unknown>;
+      const label =
+        typeof fSrc.label === 'string'
+          ? fSrc.label.trim().slice(0, MAX_CUSTOM_LABEL_LEN)
+          : '';
+      if (!label) continue;
+
+      const fieldType: CustomFieldType =
+        fSrc.type === 'text' || fSrc.type === 'number' || fSrc.type === 'date'
+          ? fSrc.type
+          : 'text';
+      const fieldId = sanitizeCustomId(fSrc.id, 'fld', usedFieldIds, cleanFields.length);
+
+      cleanFields.push({
+        id: fieldId,
+        label,
+        type: fieldType,
+      });
+    }
+
+    cleanSections.push({
+      id: sectionId,
+      title,
+      columns,
+      fields: cleanFields,
+    });
+  }
+
+  return cleanSections;
+}
+
+export function sanitizeCustomValues(input?: unknown): Record<string, string> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {};
+  }
+
+  const out: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(input as Record<string, unknown>)) {
+    if (!SAFE_CUSTOM_ID_RE.test(rawKey)) continue;
+    const strVal =
+      typeof rawVal === 'string'
+        ? rawVal
+        : typeof rawVal === 'number' && Number.isFinite(rawVal)
+          ? String(rawVal)
+          : '';
+    const cleaned = strVal.trim().slice(0, MAX_CUSTOM_VALUE_LEN);
+    if (cleaned) {
+      out[rawKey] = cleaned;
+    }
+  }
+  return out;
+}
+
+function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
+  const customSections = sanitizePrintSections(db.settings?.customSections);
+  const applications = Array.isArray(db.applications)
+    ? db.applications.map((app) =>
+        app.customValues !== undefined
+          ? {
+              ...app,
+              customValues: sanitizeCustomValues(app.customValues),
+            }
+          : app
+      )
+    : db.applications;
+
+  return {
+    ...db,
+    applications,
+    settings: {
+      ...db.settings,
+      customSections,
+    },
+  };
+}
 
 export interface PrintexElectronBridge {
   isElectron: boolean;
@@ -133,6 +452,8 @@ export function createInitialDatabase(
         contactLine: 'هاتف: 0020 55 449 8319 – 0020 55 449 8301 — info@printex.eg.com',
       },
       letterhead: { ...DEFAULT_LETTERHEAD },
+      printTheme: { ...PRINT_THEME_DEFAULTS },
+      customSections: [],
     },
   };
 }
@@ -181,7 +502,16 @@ export const storageService = {
 
   async loadDatabase(): Promise<LoadDatabaseResult> {
     if (window.printexAPI) {
-      return window.printexAPI.loadDatabase();
+      const result = await window.printexAPI.loadDatabase();
+      if (result.database?.settings) {
+        if (result.database.settings.printTheme) {
+          result.database.settings.printTheme = sanitizePrintTheme(
+            result.database.settings.printTheme
+          );
+        }
+        result.database = normalizeCustomDataInDatabase(result.database);
+      }
+      return result;
     }
 
     let recoveredFromBackup = false;
@@ -225,7 +555,12 @@ export const storageService = {
         ...DEFAULT_LETTERHEAD,
         ...(db.settings.letterhead || {}),
       },
+      ...(db.settings.printTheme
+        ? { printTheme: sanitizePrintTheme(db.settings.printTheme) }
+        : {}),
+      customSections: sanitizePrintSections(db.settings.customSections),
     };
+    db = normalizeCustomDataInDatabase(db);
 
     return {
       database: db,
@@ -235,8 +570,19 @@ export const storageService = {
   },
 
   async saveDatabase(nextDb: PrintexDatabase): Promise<{ savedAt: string; info: StorageInfo }> {
+    const withTheme: PrintexDatabase = nextDb.settings?.printTheme
+      ? {
+          ...nextDb,
+          settings: {
+            ...nextDb.settings,
+            printTheme: sanitizePrintTheme(nextDb.settings.printTheme),
+          },
+        }
+      : nextDb;
+    const normalizedDb = normalizeCustomDataInDatabase(withTheme);
+
     if (window.printexAPI) {
-      return window.printexAPI.saveDatabase(nextDb);
+      return window.printexAPI.saveDatabase(normalizedDb);
     }
 
     const info = getBrowserStorageInfo();
@@ -245,7 +591,7 @@ export const storageService = {
     }
 
     const payload: PrintexDatabase = {
-      ...nextDb,
+      ...normalizedDb,
       schemaVersion: 1,
       lastModified: new Date().toISOString(),
     };

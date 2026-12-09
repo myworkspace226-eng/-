@@ -126,16 +126,17 @@
 .a4-sheet {
   width: 190mm;
   height: auto;
-  min-height: 0;
-  padding: 0;
+  min-height: 277mm;
+  padding: var(--hr-sheet-padding, 0px);
   box-sizing: border-box;
   background-color: #ffffff;
-  color: #0f172a;
+  color: var(--hr-color-text, #0f172a);
   direction: rtl;
   font-family: "IBM Plex Sans Arabic", "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial,
     sans-serif;
-  font-size: 9pt;
-  display: block;
+  font-size: var(--hr-font-sheet, 10pt);
+  display: flex;
+  flex-direction: column;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
@@ -164,12 +165,14 @@
 .hr-print-context .a4-sheet {
   width: 190mm;
   height: auto;
-  min-height: 0;
-  padding: 0;
+  min-height: 277mm;
+  padding: var(--hr-sheet-padding, 0px);
   margin: 0 auto;
   box-shadow: none;
-  display: block;
-  font-size: 9pt;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--hr-font-sheet, 10pt);
+  color: var(--hr-color-text, #0f172a);
 }
 
 .hr-print-context .hr-print-letterhead {
@@ -227,56 +230,80 @@
 }
 
 .hr-print-context .hr-form-section {
-  margin-top: 6px;
+  margin-top: var(--hr-section-gap, 8px);
   page-break-inside: auto;
   break-inside: auto;
 }
 
 .hr-print-context .hr-form-section-bar {
-  font-size: 10pt;
+  background-color: var(--hr-color-navy, #14476B);
+  font-size: var(--hr-font-bar, 11pt);
   font-weight: 700;
   line-height: 1.25;
-  padding: 3px 6px;
-  margin-bottom: 3px;
+  padding: 4px 8px;
+  margin-bottom: 4px;
 }
 
 .hr-print-context .hr-form-table {
-  font-size: 9pt;
+  font-size: var(--hr-font-table, 10pt);
   line-height: 1.25;
 }
 
-.hr-print-context .hr-form-table th,
+.hr-print-context .hr-form-table th {
+  background-color: var(--hr-color-header-bg, #f8fafc);
+  border-color: var(--hr-color-border, #cbd5e1);
+  padding: var(--hr-cell-padding, 5px);
+  line-height: 1.25;
+}
+
 .hr-print-context .hr-form-table td {
-  padding: 4px;
+  border-color: var(--hr-color-border, #cbd5e1);
+  padding: var(--hr-cell-padding, 5px);
+  color: var(--hr-color-text, #0f172a);
   line-height: 1.25;
 }
 
 .hr-print-context .hr-salary-isolated-box {
-  padding: 4px 6px;
-  margin-top: 4px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  min-height: var(--hr-salary-min-height, 12mm);
 }
 
 .hr-print-context .hr-signatures-section {
-  margin-top: 6px;
+  margin-top: auto;
   page-break-inside: auto;
   break-inside: auto;
 }
 
 .hr-print-context .hr-sig-grid {
-  gap: 6px;
+  gap: var(--hr-sig-gap, 6px);
 }
 
 .hr-print-context .hr-sig-box {
-  padding: 6px;
-  min-height: 22mm;
-  height: 22mm;
+  padding: 8px;
+  min-height: var(--hr-sig-box-height, 25mm);
+  height: var(--hr-sig-box-height, 25mm);
+}
+
+.hr-print-context .hr-sig-title {
+  font-size: var(--hr-font-sig-title, 10pt);
+  color: var(--hr-color-navy, #14476B);
+}
+
+.hr-print-context .hr-navy-text {
+  color: var(--hr-color-navy, #14476B);
 }
 
 .hr-print-context .hr-worker-sig-box {
-  margin-top: 6px;
-  padding: 4px 8px;
-  min-height: 15mm;
-  height: 15mm;
+  margin-top: 8px;
+  padding: 6px 10px;
+  min-height: var(--hr-worker-box-height, 18mm);
+  height: var(--hr-worker-box-height, 18mm);
+}
+
+.hr-print-context .hr-worker-sig-title {
+  font-size: var(--hr-font-sig-title, 10pt);
+  color: var(--hr-color-text, #0f172a);
 }
 
 .hr-print-context .hr-worker-sig-line {
@@ -284,14 +311,17 @@
 }
 
 .hr-print-context .hr-notes-content {
-  font-size: 9pt;
+  font-size: var(--hr-font-notes, 10pt);
   line-height: 1.25;
 }
 
+.hr-print-context .hr-notes-blank-line {
+  height: var(--hr-notes-blank-height, 14mm);
+}
+
 .hr-print-context .hr-control-footer {
-  margin-top: 6px;
-  padding-top: 4px;
-  font-size: 7.5pt;
+  padding-top: 6px;
+  font-size: var(--hr-font-footer, 9pt);
   page-break-inside: auto;
   break-inside: auto;
 }
@@ -301,7 +331,7 @@
   min-width: 28mm;
 }
 
-/* Extra compaction pass triggered once if scale < 0.75 (padding 2px, block gap 4px) */
+/* Extra compaction pass triggered once if scale < MIN_READABLE_SCALE */
 .hr-print-extra-compact .hr-print-letterhead {
   margin-bottom: 4px !important;
 }
@@ -366,18 +396,20 @@
     background-color: #ffffff !important;
     margin: 0 !important;
     padding: 0 !important;
-    font-size: 9pt !important;
+    font-size: var(--hr-font-sheet, 10pt) !important;
   }
 
   .a4-sheet {
     width: 100% !important;
     height: auto !important;
-    min-height: 0 !important;
-    padding: 0 !important;
+    min-height: 277mm !important;
+    padding: var(--hr-sheet-padding, 0px) !important;
     box-shadow: none !important;
     margin: 0 !important;
-    display: block !important;
-    font-size: 9pt !important;
+    display: flex !important;
+    flex-direction: column !important;
+    font-size: var(--hr-font-sheet, 10pt) !important;
+    color: var(--hr-color-text, #0f172a) !important;
   }
 
   .no-print {
@@ -439,56 +471,80 @@
   }
 
   .hr-form-section {
-    margin-top: 6px !important;
+    margin-top: var(--hr-section-gap, 8px) !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
   }
 
   .hr-form-section-bar {
-    font-size: 10pt !important;
+    background-color: var(--hr-color-navy, #14476B) !important;
+    font-size: var(--hr-font-bar, 11pt) !important;
     font-weight: 700 !important;
     line-height: 1.25 !important;
-    padding: 3px 6px !important;
-    margin-bottom: 3px !important;
+    padding: 4px 8px !important;
+    margin-bottom: 4px !important;
   }
 
   .hr-form-table {
-    font-size: 9pt !important;
+    font-size: var(--hr-font-table, 10pt) !important;
     line-height: 1.25 !important;
   }
 
-  .hr-form-table th,
+  .hr-form-table th {
+    background-color: var(--hr-color-header-bg, #f8fafc) !important;
+    border-color: var(--hr-color-border, #cbd5e1) !important;
+    padding: var(--hr-cell-padding, 5px) !important;
+    line-height: 1.25 !important;
+  }
+
   .hr-form-table td {
-    padding: 4px !important;
+    border-color: var(--hr-color-border, #cbd5e1) !important;
+    padding: var(--hr-cell-padding, 5px) !important;
+    color: var(--hr-color-text, #0f172a) !important;
     line-height: 1.25 !important;
   }
 
   .hr-salary-isolated-box {
-    padding: 4px 6px !important;
-    margin-top: 4px !important;
+    padding: 6px 8px !important;
+    margin-top: 6px !important;
+    min-height: var(--hr-salary-min-height, 12mm) !important;
   }
 
   .hr-signatures-section {
-    margin-top: 6px !important;
+    margin-top: auto !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
   }
 
   .hr-sig-grid {
-    gap: 6px !important;
+    gap: var(--hr-sig-gap, 6px) !important;
   }
 
   .hr-sig-box {
-    padding: 6px !important;
-    min-height: 22mm !important;
-    height: 22mm !important;
+    padding: 8px !important;
+    min-height: var(--hr-sig-box-height, 25mm) !important;
+    height: var(--hr-sig-box-height, 25mm) !important;
+  }
+
+  .hr-sig-title {
+    font-size: var(--hr-font-sig-title, 10pt) !important;
+    color: var(--hr-color-navy, #14476B) !important;
+  }
+
+  .hr-navy-text {
+    color: var(--hr-color-navy, #14476B) !important;
   }
 
   .hr-worker-sig-box {
-    margin-top: 6px !important;
-    padding: 4px 8px !important;
-    min-height: 15mm !important;
-    height: 15mm !important;
+    margin-top: 8px !important;
+    padding: 6px 10px !important;
+    min-height: var(--hr-worker-box-height, 18mm) !important;
+    height: var(--hr-worker-box-height, 18mm) !important;
+  }
+
+  .hr-worker-sig-title {
+    font-size: var(--hr-font-sig-title, 10pt) !important;
+    color: var(--hr-color-text, #0f172a) !important;
   }
 
   .hr-worker-sig-line {
@@ -496,14 +552,17 @@
   }
 
   .hr-notes-content {
-    font-size: 9pt !important;
+    font-size: var(--hr-font-notes, 10pt) !important;
     line-height: 1.25 !important;
   }
 
+  .hr-notes-blank-line {
+    height: var(--hr-notes-blank-height, 14mm) !important;
+  }
+
   .hr-control-footer {
-    margin-top: 6px !important;
-    padding-top: 4px !important;
-    font-size: 7.5pt !important;
+    padding-top: 6px !important;
+    font-size: var(--hr-font-footer, 9pt) !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
   }
@@ -516,26 +575,26 @@
 
 /* Unified Hiring Form (HR-01) Print Layout Classes */
 .hr-form-section-bar {
-  background-color: #14476b;
+  background-color: var(--hr-color-navy, #14476B);
   color: #ffffff;
-  font-size: 10pt;
+  font-size: var(--hr-font-bar, 11pt);
   font-weight: 700;
-  padding: 3px 6px;
+  padding: 4px 8px;
   border-radius: 1.5px;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .hr-form-table {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 9pt;
+  font-size: var(--hr-font-table, 10pt);
 }
 
 .hr-form-table th {
-  background-color: #f8fafc;
-  border: 1px solid #cbd5e1;
-  padding: 4px;
+  background-color: var(--hr-color-header-bg, #f8fafc);
+  border: 1px solid var(--hr-color-border, #cbd5e1);
+  padding: var(--hr-cell-padding, 5px);
   text-align: right;
   font-weight: 700;
   color: #1e293b;
@@ -543,9 +602,9 @@
 }
 
 .hr-form-table td {
-  border: 1px solid #cbd5e1;
-  padding: 4px;
-  color: #0f172a;
+  border: 1px solid var(--hr-color-border, #cbd5e1);
+  padding: var(--hr-cell-padding, 5px);
+  color: var(--hr-color-text, #0f172a);
   vertical-align: middle;
 }
 
@@ -553,16 +612,17 @@
   background-color: #f1f5f9;
   border: 1.5px solid #94a3b8;
   border-radius: 2px;
-  padding: 4px 6px;
-  margin-top: 4px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  min-height: var(--hr-salary-min-height, 12mm);
 }
 
 .hr-sig-box {
   border: 1px solid #94a3b8;
   border-radius: 2px;
-  padding: 6px;
-  min-height: 22mm;
-  height: 22mm;
+  padding: 8px;
+  min-height: var(--hr-sig-box-height, 25mm);
+  height: var(--hr-sig-box-height, 25mm);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -581,5 +641,3 @@
 .splash-screen-enter {
   animation: splashFadeIn 220ms ease-out both;
 }
-
-

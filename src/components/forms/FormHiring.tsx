@@ -1,10 +1,19 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ApplicationRecord,
+  CustomField,
+  CustomSection,
   EmploymentPeriodRecord,
   LetterheadSettings,
   PersonRecord,
+  PrintTheme,
 } from '../../types/hr';
+import {
+  buildPrintThemeCssVars,
+  sanitizeCustomValues,
+  sanitizePrintSections,
+  sanitizePrintTheme,
+} from '../../services/storageService';
 import { parseEgyptianNationalId } from '../../utils/validation';
 import {
   formatDateDDMMYYYY,
@@ -22,7 +31,7 @@ import {
 
 // 297mm A4 minus 20mm (top+bottom 10mm @page margin) = 277mm at 96dpi (~1046.9px)
 const A4_PRINTABLE_HEIGHT_PX = (277 * 96) / 25.4 - 2;
-const MIN_READABLE_SCALE = 0.75;
+const MIN_READABLE_SCALE = 0.70;
 
 async function waitForFontsAndImages(root: HTMLElement): Promise<void> {
   try {
@@ -68,6 +77,8 @@ export interface FormHiringProps {
   period?: EmploymentPeriodRecord;
   letterhead?: LetterheadSettings;
   printedAt?: string;
+  theme?: PrintTheme;
+  customSections?: CustomSection[];
 }
 
 export const FormHiring: React.FC<FormHiringProps> = ({
@@ -76,6 +87,8 @@ export const FormHiring: React.FC<FormHiringProps> = ({
   period,
   letterhead,
   printedAt,
+  theme,
+  customSections,
 }) => {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const isPrintRoute =
@@ -138,7 +151,24 @@ export const FormHiring: React.FC<FormHiringProps> = ({
     person.notes,
   ]);
 
-  const resetKey = `${application.id}:${period?.id || ''}:${combinedNotes.length}:${person.fullNameEn}`;
+  const mergedTheme = useMemo(() => sanitizePrintTheme(theme), [theme]);
+  const themeVars = useMemo(() => buildPrintThemeCssVars(mergedTheme), [mergedTheme]);
+  const themeKey = useMemo(() => JSON.stringify(mergedTheme), [mergedTheme]);
+
+  const safeCustomSections = useMemo(
+    () => sanitizePrintSections(customSections).filter((s) => s.fields.length > 0),
+    [customSections]
+  );
+  const safeCustomValues = useMemo(
+    () => sanitizeCustomValues(application.customValues),
+    [application.customValues]
+  );
+  const customKey = useMemo(
+    () => `${JSON.stringify(safeCustomSections)}:${JSON.stringify(safeCustomValues)}`,
+    [safeCustomSections, safeCustomValues]
+  );
+
+  const resetKey = `${application.id}:${period?.id || ''}:${combinedNotes.length}:${person.fullNameEn}:${themeKey}:${customKey}`;
 
   // Re-measure when preview window resizes (guarded & debounced to avoid loops)
   useEffect(() => {
@@ -221,10 +251,10 @@ export const FormHiring: React.FC<FormHiringProps> = ({
   }, [resetKey, resizeTick, isPrintRoute]);
 
   const metaBar = (
-    <div className="inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 px-3 py-1 bg-slate-100 border border-slate-300 rounded-xs text-[8pt] text-slate-700">
+    <div className="inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 px-3 py-1 bg-slate-100 border border-slate-300 rounded-xs text-[9pt] text-slate-700">
       <span>
         {AR.forms.fields.applicationNumber}:{' '}
-        <strong dir="ltr" className="ltr-field font-mono tabular-nums text-[#14476B]">
+        <strong dir="ltr" className="ltr-field font-mono tabular-nums hr-navy-text">
           {safePrintText(application.applicationNumber) || '—'}
         </strong>
       </span>
@@ -258,7 +288,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
                 </div>
               ) : (
                 <div className="py-0.5">
-                  <div className="border-b border-dotted border-slate-400 h-[4mm]" />
+                  <div className="hr-notes-blank-line border-b border-dotted border-slate-400" />
                 </div>
               )}
             </td>
@@ -269,16 +299,16 @@ export const FormHiring: React.FC<FormHiringProps> = ({
   );
 
   const signaturesBlock = (
-    <section className="hr-signatures-section">
+    <section className="hr-signatures-section mt-auto">
       <div className="hr-form-section-bar">{AR.forms.sections.signatures}</div>
 
       <div className="hr-sig-grid grid grid-cols-3 gap-2">
         <div className="hr-sig-box">
-          <div className="text-[8.5pt] font-bold text-[#14476B] leading-tight">
+          <div className="hr-sig-title font-bold leading-tight">
             {AR.forms.signatures.gmApproval}
           </div>
           <div className="flex-1" />
-          <div className="pt-0.5 border-t border-dotted border-slate-300 text-[7.5pt] text-slate-500 flex items-center justify-between">
+          <div className="pt-1 border-t border-dotted border-slate-300 text-[9pt] text-slate-500 flex items-center justify-between">
             <span>{AR.forms.signatureDateLabel}</span>
             <span dir="ltr" className="ltr-field tracking-wider text-slate-400">
               .... / .... / ........
@@ -287,11 +317,11 @@ export const FormHiring: React.FC<FormHiringProps> = ({
         </div>
 
         <div className="hr-sig-box">
-          <div className="text-[8.5pt] font-bold text-[#14476B] leading-tight">
+          <div className="hr-sig-title font-bold leading-tight">
             {AR.forms.signatures.deptManagerTest}
           </div>
           <div className="flex-1" />
-          <div className="pt-0.5 border-t border-dotted border-slate-300 text-[7.5pt] text-slate-500 flex items-center justify-between">
+          <div className="pt-0.5 border-t border-dotted border-slate-300 text-[9pt] text-slate-500 flex items-center justify-between">
             <span>{AR.forms.signatureDateLabel}</span>
             <span dir="ltr" className="ltr-field tracking-wider text-slate-400">
               .... / .... / ........
@@ -300,11 +330,11 @@ export const FormHiring: React.FC<FormHiringProps> = ({
         </div>
 
         <div className="hr-sig-box">
-          <div className="text-[8.5pt] font-bold text-[#14476B] leading-tight">
+          <div className="hr-sig-title font-bold leading-tight">
             {AR.forms.signatures.hrManagerStart}
           </div>
           <div className="flex-1" />
-          <div className="pt-0.5 border-t border-dotted border-slate-300 text-[7.5pt] text-slate-500 flex items-center justify-between">
+          <div className="pt-0.5 border-t border-dotted border-slate-300 text-[9pt] text-slate-500 flex items-center justify-between">
             <span>{AR.forms.signatureDateLabel}</span>
             <span dir="ltr" className="ltr-field tracking-wider text-slate-400">
               .... / .... / ........
@@ -315,11 +345,11 @@ export const FormHiring: React.FC<FormHiringProps> = ({
 
       {/* Single-line Worker / Applicant Signature */}
       <div className="hr-worker-sig-box border border-slate-400 rounded-xs flex items-center justify-between gap-3 bg-white">
-        <span className="text-[9pt] font-bold text-slate-800 shrink-0">
+        <span className="hr-worker-sig-title font-bold shrink-0">
           {AR.forms.signatures.workerSignature}
         </span>
         <div className="hr-worker-sig-line flex-1 h-[4.5mm] border-b border-dotted border-slate-400" />
-        <span className="text-[7.5pt] text-slate-500 shrink-0">
+        <span className="text-[9pt] text-slate-500 shrink-0">
           {AR.forms.signatureDateLabel}{' '}
           <span dir="ltr" className="ltr-field tracking-wider text-slate-400">
             .... / .... / ........
@@ -330,7 +360,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
   );
 
   const controlFooter = (
-    <footer className="hr-control-footer pt-1.5 border-t border-slate-300 flex items-center justify-between text-[7.5pt] text-slate-500">
+    <footer className="hr-control-footer pt-2 border-t border-slate-300 flex items-center justify-between text-slate-500">
       <div>
         {AR.forms.controlFooterCodePrefix}{' '}
         <span dir="ltr" className="ltr-field tabular-nums">
@@ -340,7 +370,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
         <span dir="ltr" className="ltr-field tabular-nums">
           {AR.forms.versionLabel}
         </span>{' '}
-        — <strong className="text-slate-700">{AR.forms.controlFooterApprovalNotice}</strong>
+
       </div>
       <div dir="ltr" className="ltr-field font-semibold text-slate-400">
         PRINTEX HR
@@ -348,10 +378,13 @@ export const FormHiring: React.FC<FormHiringProps> = ({
     </footer>
   );
 
-  const scaledSheetStyle: React.CSSProperties | undefined =
-    fitScale < 1
-      ? ({ zoom: fitScale } as React.CSSProperties)
-      : undefined;
+  const scaledSheetStyle = useMemo<React.CSSProperties>(
+    () => ({
+      ...(themeVars as React.CSSProperties),
+      ...(fitScale < 1 ? { zoom: fitScale } : {}),
+    }),
+    [themeVars, fitScale]
+  );
 
   return (
     <div
@@ -542,13 +575,13 @@ export const FormHiring: React.FC<FormHiringProps> = ({
           </table>
 
           {/* Isolated Salary & GM Salary Approval Signature Box */}
-          <div className="hr-salary-isolated-box grid grid-cols-2 gap-4 items-end">
+          <div className="hr-salary-isolated-box grid grid-cols-2 gap-4 items-center">
             <div className="flex items-baseline gap-2 text-[9pt]">
               <span className="font-bold text-slate-900 shrink-0">
                 {AR.forms.fields.salary}:
               </span>
               {approvedSalaryFormatted ? (
-                <strong className="text-[#14476B] tabular-nums">
+                <strong className="hr-navy-text tabular-nums">
                   {approvedSalaryFormatted}
                 </strong>
               ) : (
@@ -563,6 +596,78 @@ export const FormHiring: React.FC<FormHiringProps> = ({
             </div>
           </div>
         </section>
+
+        {/* الأقسام المخصصة الإضافية */}
+        {safeCustomSections.map((section) => {
+          const rows: CustomField[][] = [];
+          if (section.columns === 2) {
+            for (const field of section.fields) {
+              rows.push([field]);
+            }
+          } else {
+            for (let i = 0; i < section.fields.length; i += 2) {
+              rows.push(section.fields.slice(i, i + 2));
+            }
+          }
+
+          const formatFieldVal = (field: CustomField): string => {
+            const raw = safePrintText(safeCustomValues[field.id]);
+            if (!raw) return '';
+            if (field.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+              return formatDateDDMMYYYY(raw);
+            }
+            return raw;
+          };
+
+          return (
+            <section key={section.id} className="hr-form-section">
+              <div className="hr-form-section-bar">{section.title}</div>
+              <table className="hr-form-table">
+                <tbody>
+                  {rows.map((pair, rIdx) =>
+                    section.columns === 2 || pair.length === 1 ? (
+                      <tr key={pair[0].id}>
+                        <th className={rIdx === 0 ? 'w-[29mm]' : undefined}>
+                          {pair[0].label}
+                        </th>
+                        <td colSpan={section.columns === 4 ? 3 : undefined}>
+                          <PrintValue
+                            value={formatFieldVal(pair[0])}
+                            ltr={pair[0].type !== 'text'}
+                            mono={pair[0].type === 'number'}
+                          />
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={`${pair[0].id}_${pair[1].id}`}>
+                        <th className={rIdx === 0 ? 'w-[29mm]' : undefined}>
+                          {pair[0].label}
+                        </th>
+                        <td>
+                          <PrintValue
+                            value={formatFieldVal(pair[0])}
+                            ltr={pair[0].type !== 'text'}
+                            mono={pair[0].type === 'number'}
+                          />
+                        </td>
+                        <th className={rIdx === 0 ? 'w-[29mm]' : undefined}>
+                          {pair[1].label}
+                        </th>
+                        <td>
+                          <PrintValue
+                            value={formatFieldVal(pair[1])}
+                            ltr={pair[1].type !== 'text'}
+                            mono={pair[1].type === 'number'}
+                          />
+                        </td>
+                      </tr>
+                    )
+                  )}
+                </tbody>
+              </table>
+            </section>
+          );
+        })}
 
         {notesBlock}
         {signaturesBlock}
