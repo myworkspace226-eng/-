@@ -12,14 +12,18 @@ import {
 } from 'lucide-react';
 import {
   ApplicationCategory,
+  ApplicationKind,
   ApplicationRecord,
   PracticalTestStatus,
   PrintexDatabase,
 } from '../types/hr';
 import {
   applyManagerDecision,
+  formatApplicationKindBadge,
   inspectEmployeeCode,
+  resolveApplicationKind,
   startEmploymentPeriod,
+  updateApplicationKind,
   updateApplicationSalary,
 } from '../services/hrOperations';
 import {
@@ -164,6 +168,18 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   const [customValuesSavedMsg, setCustomValuesSavedMsg] = useState(false);
   const [customValuesErr, setCustomValuesErr] = useState<string | null>(null);
 
+  const kindMeta = useMemo(
+    () =>
+      application
+        ? resolveApplicationKind(db, application, person || undefined)
+        : { kind: 'new' as ApplicationKind, previousPeriodsCount: 0, isInferred: true },
+    [db, application, person]
+  );
+  const [isEditingKind, setIsEditingKind] = useState(false);
+  const [kindDraft, setKindDraft] = useState<ApplicationKind>('new');
+  const [isSavingKind, setIsSavingKind] = useState(false);
+  const [kindEditErr, setKindEditErr] = useState<string | null>(null);
+
   useEffect(() => {
     if (!application) return;
     if (application.status === 'مرفوض' || application.status === 'لم يحضر') {
@@ -191,7 +207,16 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     setCustomValuesDraft(sanitizeCustomValues(application.customValues));
     setCustomValuesSavedMsg(false);
     setCustomValuesErr(null);
-  }, [application?.id, application?.status, application?.monthlySalary, application?.customValues]);
+    setIsEditingKind(false);
+    setKindDraft(kindMeta.kind);
+    setKindEditErr(null);
+  }, [
+    application?.id,
+    application?.status,
+    application?.monthlySalary,
+    application?.customValues,
+    kindMeta.kind,
+  ]);
 
   useEffect(() => {
     setEmployeeCodeInput(String(suggestedCode));
@@ -399,30 +424,114 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     }
   };
 
+  const handleConfirmKindUpdate = async () => {
+    if (isReadOnly || isSavingKind) return;
+    setIsSavingKind(true);
+    setKindEditErr(null);
+    try {
+      const nextDb = updateApplicationKind(db, {
+        applicationId: application.id,
+        kind: kindDraft,
+      });
+      await onCommitDatabase(nextDb);
+      setIsEditingKind(false);
+    } catch (err) {
+      setKindEditErr(
+        err instanceof Error ? err.message : 'تعذر تحديث نوع التعيين.'
+      );
+    } finally {
+      setIsSavingKind(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Workflow Header */}
-      <div className="bg-white border border-slate-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-sm font-bold text-slate-900">
-            {AR.workflow.sectionTitlePrefix}{' '}
-            <span className="font-mono tabular-nums text-[#14476B]">
-              {application.applicationNumber}
-            </span>
+      <div className="bg-white border border-slate-200 rounded-md p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-bold text-slate-900">
+              {AR.workflow.sectionTitlePrefix}{' '}
+              <span className="font-mono tabular-nums text-[#14476B]">
+                {application.applicationNumber}
+              </span>
+            </div>
+            <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
+              <span>
+                {pickGendered('workflowApplicantLabel', personGender)}{' '}
+                <strong>{person.fullNameAr}</strong> · تاريخ التقديم:{' '}
+                <span className="tabular-nums">{application.registrationDate}</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span>{AR.workflow.kindLabel}</span>
+                <span className="px-2 py-0.5 text-[11px] font-bold rounded border border-[#14476B]/30 bg-sky-50 text-[#14476B]">
+                  {formatApplicationKindBadge(kindMeta.kind, kindMeta.previousPeriodsCount)}
+                </span>
+              </span>
+              {!isReadOnly && !isEditingKind && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKindDraft(kindMeta.kind);
+                    setIsEditingKind(true);
+                    setKindEditErr(null);
+                  }}
+                  className="text-[11px] font-semibold text-[#14476B] hover:underline"
+                >
+                  {AR.workflow.kindEditButton}
+                </button>
+              )}
+            </div>
           </div>
-          <div className="text-xs text-slate-600 mt-0.5">
-            {pickGendered('workflowApplicantLabel', personGender)}{' '}
-            <strong>{person.fullNameAr}</strong> · تاريخ التقديم:{' '}
-            <span className="tabular-nums">{application.registrationDate}</span>
-          </div>
+          <span
+            className={`px-2.5 py-1 text-xs font-bold rounded border ${getStatusBadge(
+              application.status
+            )}`}
+          >
+            {application.status}
+          </span>
         </div>
-        <span
-          className={`px-2.5 py-1 text-xs font-bold rounded border ${getStatusBadge(
-            application.status
-          )}`}
-        >
-          {application.status}
-        </span>
+
+        {isEditingKind && !isReadOnly && (
+          <div className="pt-2.5 border-t border-slate-200 flex flex-wrap items-center gap-2.5 text-xs bg-slate-50 px-3 py-2 rounded">
+            <span className="font-semibold text-slate-700">
+              {AR.workflow.kindLabel}
+            </span>
+            <select
+              aria-label={AR.workflow.kindLabel}
+              value={kindDraft}
+              onChange={(e) => setKindDraft(e.target.value as ApplicationKind)}
+              className="px-2.5 py-1 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#14476B]"
+            >
+              <option value="new">{AR.workflow.kindNewLabel}</option>
+              <option value="return">{AR.workflow.kindReturnLabel}</option>
+            </select>
+            <span className="text-slate-600">{AR.workflow.kindConfirmHint}</span>
+            <button
+              type="button"
+              disabled={isSavingKind}
+              onClick={handleConfirmKindUpdate}
+              className="px-3 py-1 font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] disabled:opacity-50 rounded"
+            >
+              {isSavingKind ? AR.common.saving : AR.workflow.kindConfirmButton}
+            </button>
+            <button
+              type="button"
+              disabled={isSavingKind}
+              onClick={() => {
+                setIsEditingKind(false);
+                setKindEditErr(null);
+              }}
+              className="px-2.5 py-1 font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded"
+            >
+              {AR.common.cancel}
+            </button>
+            {kindEditErr && (
+              <span className="text-red-700 font-semibold">{kindEditErr}</span>
+            )}
+          </div>
+        )}
       </div>
 
       {showPrintBar && (

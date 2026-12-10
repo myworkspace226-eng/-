@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   ApplicationCategory,
+  ApplicationKind,
   ApplicationRecord,
   AttachmentRecord,
   AuditLogRecord,
@@ -44,6 +45,7 @@ import {
   isMilitaryRequired,
 } from '../utils/printFormatters';
 import { compressImageToJpeg } from '../utils/imageCompression';
+import { inferApplicationKind } from '../services/hrOperations';
 import { storageService } from '../services/storageService';
 import { PersonHistoryModal } from './PersonHistoryModal';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
@@ -112,6 +114,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [updateExistingContact, setUpdateExistingContact] = useState(false);
 
   const [registrationDate, setRegistrationDate] = useState(getTodayISO());
+  const [applicationKind, setApplicationKind] = useState<ApplicationKind>('new');
+  const [kindManuallyOverridden, setKindManuallyOverridden] = useState(false);
   const [category, setCategory] = useState<ApplicationCategory | ''>('');
   const [applicantNotes, setApplicantNotes] = useState('');
   const [rehireExceptionNote, setRehireExceptionNote] = useState('');
@@ -190,6 +194,31 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     [effectiveGender]
   );
 
+  const inferredKindInfo = useMemo(
+    () =>
+      inferApplicationKind(db, {
+        nationalityType,
+        nationalId: nationalIdInput,
+        passportNumber: passportNumberInput,
+        passportCountry: passportCountryInput,
+        personId: matchedPerson?.id,
+      }),
+    [
+      db,
+      nationalityType,
+      nationalIdInput,
+      passportNumberInput,
+      passportCountryInput,
+      matchedPerson?.id,
+    ]
+  );
+
+  useEffect(() => {
+    if (!kindManuallyOverridden) {
+      setApplicationKind(inferredKindInfo.kind);
+    }
+  }, [inferredKindInfo.kind, kindManuallyOverridden]);
+
   useEffect(() => {
     if (effectiveGender) {
       setMaritalStatus((prev) => normalizeMaritalForGender(prev, effectiveGender));
@@ -222,6 +251,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     setPersonNotes('');
     setUpdateExistingContact(false);
     setRegistrationDate(getTodayISO());
+    setApplicationKind('new');
+    setKindManuallyOverridden(false);
     setCategory('');
     setApplicantNotes('');
     setRehireExceptionNote('');
@@ -262,6 +293,19 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     });
 
     setLookupExecuted(true);
+    const inferredOnLookup = inferApplicationKind(
+      db,
+      found
+        ? { personId: found.id }
+        : {
+            nationalityType,
+            nationalId: nationalIdInput,
+            passportNumber: passportNumberInput,
+            passportCountry: passportCountryInput,
+          }
+    );
+    setKindManuallyOverridden(false);
+    setApplicationKind(inferredOnLookup.kind);
     setRehireExceptionNote('');
     resetChecklist();
     setPendingAttachments([]);
@@ -556,12 +600,19 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         registrationDate
       );
 
+      const previousPeriodsCountForSave =
+        applicationKind === 'return'
+          ? inferredKindInfo.previousEndedPeriodsCount
+          : 0;
+
       const newApplication: ApplicationRecord = {
         id: appId,
         applicationNumber: appNumber,
         personId,
         registrationDate,
         status: 'جديد',
+        kind: applicationKind,
+        previousPeriodsCount: previousPeriodsCountForSave,
         category: category || undefined,
         stationAtApplication: effectiveStation || matchedPerson?.station || '',
         previousJobAtApplication: previousJob.trim() || matchedPerson?.previousJob || '',
@@ -601,6 +652,19 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
           fieldName: 'حالة الطلب',
           oldValue: AR.common.dash,
           newValue: 'جديد',
+          changedAt: now,
+        },
+        {
+          id: generateId(),
+          entityType: 'application',
+          entityId: appId,
+          entityLabel: appLabel,
+          fieldName: AR.hiring.applicationKindLabel,
+          oldValue: AR.common.dash,
+          newValue:
+            applicationKind === 'return'
+              ? AR.hiring.kindReturnOption
+              : AR.hiring.kindNewOption,
           changedAt: now,
         }
       );
@@ -783,21 +847,35 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                       {errors.nationalId}
                     </p>
                   ) : parsedNationalId && parsedNationalId.valid ? (
-                    <div className="mt-1.5 px-2.5 py-1 bg-sky-50 border border-sky-200 rounded text-xs text-[#14476B] flex flex-wrap items-center gap-3">
-                      <span className="tabular-nums">
-                        {AR.nationalIdInfo.birthDateLabel}{' '}
-                        <strong>{parsedNationalId.data.birthDate}</strong>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {AR.nationalIdInfo.genderLabel}{' '}
-                        <strong>{parsedNationalId.data.gender}</strong>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {AR.nationalIdInfo.governorateLabel}{' '}
-                        <strong>{parsedNationalId.data.governorateName}</strong>
-                      </span>
+                    <div className="mt-1.5 space-y-1.5">
+                      <div className="px-2.5 py-1 bg-sky-50 border border-sky-200 rounded text-xs text-[#14476B] flex flex-wrap items-center gap-3">
+                        <span className="tabular-nums">
+                          {AR.nationalIdInfo.birthDateLabel}{' '}
+                          <strong>{parsedNationalId.data.birthDate}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {AR.nationalIdInfo.genderLabel}{' '}
+                          <strong>{parsedNationalId.data.gender}</strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {AR.nationalIdInfo.governorateLabel}{' '}
+                          <strong>{parsedNationalId.data.governorateName}</strong>
+                        </span>
+                      </div>
+                      {inferredKindInfo.previousEndedPeriodsCount > 0 && (
+                        <div className="px-2.5 py-1.5 bg-amber-50 border border-amber-300 rounded text-xs font-semibold text-amber-950 flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                          <span>
+                            {pickGendered('returningAutoBannerPrefix', effectiveGender)}{' '}
+                            <span className="tabular-nums">
+                              {inferredKindInfo.previousEndedPeriodsCount}
+                            </span>{' '}
+                            {AR.hiring.returningAutoBannerUnit}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   ) : nationalIdInput.trim().length === 14 &&
                     parsedNationalId &&
@@ -910,6 +988,15 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                       )}
                     </div>
                     <div className="text-xs text-amber-900 mt-0.5">
+                      {inferredKindInfo.previousEndedPeriodsCount > 0 && (
+                        <div className="text-xs font-bold text-amber-950 mt-0.5">
+                          {pickGendered('returningAutoBannerPrefix', effectiveGender)}{' '}
+                          <span className="tabular-nums">
+                            {inferredKindInfo.previousEndedPeriodsCount}
+                          </span>{' '}
+                          {AR.hiring.returningAutoBannerUnit}
+                        </div>
+                      )}
                       {AR.hiring.returningRegisteredName}{' '}
                       <span className="font-semibold">{matchedPerson.fullNameAr}</span>
                       <span className="mx-1.5" aria-hidden="true">·</span>
@@ -1354,7 +1441,36 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.applicationKindLabel}{' '}
+                  <span className="text-red-600">{AR.common.requiredMark}</span>
+                </label>
+                <select
+                  aria-label={AR.hiring.applicationKindLabel}
+                  value={applicationKind}
+                  onChange={(e) => {
+                    setApplicationKind(e.target.value as ApplicationKind);
+                    setKindManuallyOverridden(true);
+                  }}
+                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20"
+                >
+                  <option value="new">{AR.hiring.kindNewOption}</option>
+                  <option value="return">{AR.hiring.kindReturnOption}</option>
+                </select>
+                {inferredKindInfo.previousEndedPeriodsCount > 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-amber-800">
+                    {AR.hiring.returningKindHintPrefix}{' '}
+                    <span className="tabular-nums">
+                      {inferredKindInfo.previousEndedPeriodsCount}
+                    </span>{' '}
+                    {AR.hiring.returningAutoBannerUnit}{' '}
+                    {AR.hiring.returningKindHintSuffix}
+                  </p>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   {AR.hiring.registrationDateLabel}{' '}

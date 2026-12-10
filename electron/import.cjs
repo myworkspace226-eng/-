@@ -487,7 +487,14 @@ function parseAndValidateExcelBuffer(buffer, db) {
   // Index existing non-archived DB state for duplicate detection (Code first, then National ID / Passport)
   const activePeriodByCode = new Map();
   const activePersonIds = new Set();
+  const endedPeriodsCountByPerson = new Map();
   for (const period of db.employmentPeriods || []) {
+    if (period.status === 'منتهي' || Boolean(period.archived)) {
+      endedPeriodsCountByPerson.set(
+        period.personId,
+        (endedPeriodsCountByPerson.get(period.personId) || 0) + 1
+      );
+    }
     if (period.archived) continue;
     if (period.status === 'نشط') {
       activePeriodByCode.set(period.employeeCode, period);
@@ -819,6 +826,16 @@ function parseAndValidateExcelBuffer(buffer, db) {
       }
     }
 
+    let rowKind = 'new';
+    let rowPreviousPeriodsCount = 0;
+    if (matchedPersonId) {
+      const endedCount = endedPeriodsCountByPerson.get(matchedPersonId) || 0;
+      if (endedCount > 0) {
+        rowKind = 'return';
+        rowPreviousPeriodsCount = endedCount;
+      }
+    }
+
     rows.push({
       rowNumber: excelRowNum,
       status,
@@ -829,6 +846,8 @@ function parseAndValidateExcelBuffer(buffer, db) {
       matchedPersonName,
       canImportAsNewPeriod,
       defaultDuplicateAction,
+      kind: rowKind,
+      previousPeriodsCount: rowPreviousPeriodsCount,
       rawDateValue: dateRes.ok ? undefined : dateRes.rawDisplay,
       fullNameAr,
       fullNameEn,

@@ -14,6 +14,7 @@ import {
   sanitizePrintSections,
   sanitizePrintTheme,
 } from '../../services/storageService';
+import { formatApplicationKindBadge } from '../../services/hrOperations';
 import {
   normalizeMaritalForGender,
   parseEgyptianNationalId,
@@ -83,6 +84,7 @@ export interface FormHiringProps {
   printedAt?: string;
   theme?: PrintTheme;
   customSections?: CustomSection[];
+  previousPeriodsCount?: number;
 }
 
 export const FormHiring: React.FC<FormHiringProps> = ({
@@ -93,6 +95,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
   printedAt,
   theme,
   customSections,
+  previousPeriodsCount,
 }) => {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const isPrintRoute =
@@ -138,6 +141,14 @@ export const FormHiring: React.FC<FormHiringProps> = ({
       : period?.monthlySalary;
   const approvedSalaryFormatted = formatSalaryEgp(approvedSalary);
 
+  const resolvedHiringKind = application.kind === 'return' ? 'return' : 'new';
+  const resolvedPreviousPeriodsCount =
+    previousPeriodsCount ?? application.previousPeriodsCount ?? 0;
+  const hiringKindBadgeText = formatApplicationKindBadge(
+    resolvedHiringKind,
+    resolvedPreviousPeriodsCount
+  );
+
   const combinedNotes = useMemo(() => {
     const parts = [
       safePrintText(application.managerNotes),
@@ -172,7 +183,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
     [safeCustomSections, safeCustomValues]
   );
 
-  const resetKey = `${application.id}:${period?.id || ''}:${combinedNotes.length}:${person.fullNameEn}:${themeKey}:${customKey}`;
+  const resetKey = `${application.id}:${period?.id || ''}:${resolvedHiringKind}:${resolvedPreviousPeriodsCount}:${combinedNotes.length}:${person.fullNameEn}:${themeKey}:${customKey}`;
 
   // Re-measure when preview window resizes (guarded & debounced to avoid loops)
   useEffect(() => {
@@ -600,6 +611,15 @@ export const FormHiring: React.FC<FormHiringProps> = ({
               </span>
               <span className="print-blank-line flex-1 max-w-none" />
             </div>
+          </div>
+
+          <div className="hr-salary-isolated-box flex items-center justify-between gap-2 text-[9pt]">
+            <span className="font-bold text-slate-900 shrink-0">
+              {AR.forms.fields.applicationKind}:
+            </span>
+            <span className="inline-block px-2 py-0.5 text-[8.5pt] font-bold rounded-xs border border-[#14476B] bg-sky-50 hr-navy-text">
+              {hiringKindBadgeText}
+            </span>
           </div>
         </section>
 

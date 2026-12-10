@@ -28,6 +28,7 @@ export type MilitaryStatusType =
   | 'غير مطلوب';
 export type ApplicationCategory = 'موظف' | 'عامل';
 export type PracticalTestStatus = 'تم' | 'غير مطلوب';
+export type ApplicationKind = 'new' | 'return';
 
 export interface DocumentChecklistItem {
   key: string;
@@ -79,6 +80,8 @@ export interface ApplicationRecord {
   personId: string;
   registrationDate: string; // YYYY-MM-DD (Date 1)
   status: ApplicationStatus;
+  kind?: ApplicationKind;
+  previousPeriodsCount?: number;
   stationAtApplication: string;
   previousJobAtApplication: string;
   educationLevel?: string; // Optional qualification at application time
@@ -314,6 +317,8 @@ export interface ParsedImportWorkerRow {
   matchedPersonName?: string;
   canImportAsNewPeriod: boolean;
   defaultDuplicateAction: ImportDuplicateAction;
+  kind?: ApplicationKind;
+  previousPeriodsCount?: number;
   rawDateValue?: string;
   fullNameAr: string;
   fullNameEn: string;

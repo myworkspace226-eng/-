@@ -1,5 +1,6 @@
 import {
   ApplicationCategory,
+  ApplicationKind,
   ApplicationRecord,
   ApplicationStatus,
   AuditLogRecord,
@@ -11,6 +12,7 @@ import {
   MilitaryStatusType,
   MissingFieldKey,
   MissingFilesReportRow,
+  NationalityType,
   PersonMissingInfo,
   PersonRecord,
   PracticalTestStatus,
@@ -19,6 +21,7 @@ import {
   ReportPrintChartPayload,
 } from '../types/hr';
 import {
+  findPersonByIdentity,
   generateId,
   parseEgyptianNationalId,
   validatePassport,
@@ -62,6 +65,226 @@ function buildAuditEntry(
     oldValue: o,
     newValue: n,
     changedAt,
+  };
+}
+
+export interface InferredApplicationKind {
+  kind: ApplicationKind;
+  previousEndedPeriodsCount: number;
+  matchedPerson?: PersonRecord;
+}
+
+export type ApplicationKindIdentityInput =
+  | string
+  | {
+      nationalityType?: NationalityType;
+      nationalId?: string;
+      passportNumber?: string;
+      passportCountry?: string;
+      personId?: string;
+    };
+
+function isEndedOrArchivedPeriod(period: EmploymentPeriodRecord): boolean {
+  return period.status === 'منتهي' || Boolean(period.archived);
+}
+
+export function formatApplicationKindBadge(
+  kind: ApplicationKind,
+  previousPeriodsCount = 0
+): string {
+  if (kind === 'new') {
+    return AR.forms.fields.kindNew;
+  }
+  if (previousPeriodsCount > 0) {
+    const unit =
+      previousPeriodsCount >= 3 && previousPeriodsCount <= 10
+        ? 'فترات سابقة'
+        : 'فترة سابقة';
+    return `${AR.forms.fields.kindReturn} (${previousPeriodsCount} ${unit})`;
+  }
+  return AR.forms.fields.kindReturn;
+}
+
+export function inferApplicationKind(
+  db: PrintexDatabase,
+  identity: ApplicationKindIdentityInput
+): InferredApplicationKind {
+  let matchedPerson: PersonRecord | undefined;
+
+  if (typeof identity === 'string') {
+    const cleanId = identity.trim();
+    if (cleanId) {
+      matchedPerson = findPersonByIdentity(db.people, {
+        nationalityType: 'egyptian',
+        nationalId: cleanId,
+      });
+    }
+  } else if (identity) {
+    if (identity.personId) {
+      matchedPerson = db.people.find(
+        (p) => p.id === identity.personId && !p.archived
+      );
+    } else {
+      matchedPerson = findPersonByIdentity(db.people, {
+        nationalityType: identity.nationalityType || 'egyptian',
+        nationalId: identity.nationalId,
+        passportNumber: identity.passportNumber,
+        passportCountry: identity.passportCountry,
+      });
+    }
+  }
+
+  if (!matchedPerson) {
+    return {
+      kind: 'new',
+      previousEndedPeriodsCount: 0,
+    };
+  }
+
+  const endedCount = db.employmentPeriods.filter(
+    (p) => p.personId === matchedPerson!.id && isEndedOrArchivedPeriod(p)
+  ).length;
+
+  return {
+    kind: endedCount > 0 ? 'return' : 'new',
+    previousEndedPeriodsCount: endedCount,
+    matchedPerson,
+  };
+}
+
+export function resolveApplicationKind(
+  db: PrintexDatabase,
+  application: Pick<
+    ApplicationRecord,
+    | 'id'
+    | 'personId'
+    | 'kind'
+    | 'previousPeriodsCount'
+    | 'employmentPeriodId'
+    | 'registrationDate'
+    | 'createdAt'
+  >,
+  _person?: PersonRecord
+): {
+  kind: ApplicationKind;
+  previousPeriodsCount: number;
+  isInferred: boolean;
+} {
+  const linkedPeriod = application.employmentPeriodId
+    ? db.employmentPeriods.find((p) => p.id === application.employmentPeriodId)
+    : undefined;
+
+  const priorEndedPeriodsCount = db.employmentPeriods.filter((p) => {
+    if (p.personId !== application.personId) return false;
+    if (p.id === application.employmentPeriodId) return false;
+    if (!isEndedOrArchivedPeriod(p)) return false;
+
+    if (linkedPeriod) {
+      const pStart = (p.actualStartDate || '').trim();
+      const lStart = (linkedPeriod.actualStartDate || '').trim();
+      if (pStart && lStart && pStart !== lStart) {
+        return pStart < lStart;
+      }
+      return (p.createdAt || '') < (linkedPeriod.createdAt || '');
+    }
+
+    if (
+      application.createdAt &&
+      p.createdAt &&
+      p.createdAt > application.createdAt &&
+      (p.actualStartDate || '') > (application.registrationDate || '')
+    ) {
+      return false;
+    }
+
+    return true;
+  }).length;
+
+  if (application.kind === 'new' || application.kind === 'return') {
+    const resolvedCount =
+      application.kind === 'return'
+        ? application.previousPeriodsCount !== undefined
+          ? application.previousPeriodsCount
+          : priorEndedPeriodsCount
+        : 0;
+    return {
+      kind: application.kind,
+      previousPeriodsCount: resolvedCount,
+      isInferred: false,
+    };
+  }
+
+  return {
+    kind: priorEndedPeriodsCount > 0 ? 'return' : 'new',
+    previousPeriodsCount: priorEndedPeriodsCount,
+    isInferred: true,
+  };
+}
+
+export function updateApplicationKind(
+  db: PrintexDatabase,
+  input: {
+    applicationId: string;
+    kind: ApplicationKind;
+  }
+): PrintexDatabase {
+  const app = db.applications.find((a) => a.id === input.applicationId);
+  if (!app) {
+    throw new Error('لم يتم العثور على طلب التوظيف المطلوب.');
+  }
+
+  const person = db.people.find((p) => p.id === app.personId);
+  const currentResolved = resolveApplicationKind(db, app, person);
+  const inferredPrior = resolveApplicationKind(
+    db,
+    { ...app, kind: undefined, previousPeriodsCount: undefined },
+    person
+  );
+
+  const nextPreviousPeriodsCount =
+    input.kind === 'return'
+      ? app.previousPeriodsCount && app.previousPeriodsCount > 0
+        ? app.previousPeriodsCount
+        : inferredPrior.previousPeriodsCount
+      : 0;
+
+  const oldLabel =
+    currentResolved.kind === 'return'
+      ? AR.workflow.kindReturnLabel
+      : AR.workflow.kindNewLabel;
+  const newLabel =
+    input.kind === 'return'
+      ? AR.workflow.kindReturnLabel
+      : AR.workflow.kindNewLabel;
+
+  const now = new Date().toISOString();
+  const appLabel = `${person?.fullNameAr || 'متقدم'} (طلب ${app.applicationNumber})`;
+  const auditEntry = buildAuditEntry(
+    'application',
+    app.id,
+    appLabel,
+    AR.workflow.kindAuditFieldName,
+    oldLabel,
+    newLabel,
+    now
+  );
+
+  const nextApplications = db.applications.map((item) =>
+    item.id === app.id
+      ? {
+          ...item,
+          kind: input.kind,
+          previousPeriodsCount: nextPreviousPeriodsCount,
+          updatedAt: now,
+        }
+      : item
+  );
+
+  return {
+    ...db,
+    lastModified: now,
+    applications: nextApplications,
+    auditLogs: auditEntry ? [...db.auditLogs, auditEntry] : db.auditLogs,
   };
 }
 
@@ -694,6 +917,8 @@ export interface NewHireReportRow {
   gender: string;
   nationalityLabel: string;
   isReturning: boolean;
+  hireKind: ApplicationKind;
+  previousPeriodsCount: number;
 }
 
 export interface LeaverReportRow {
@@ -902,7 +1127,32 @@ export function computeReportsData(
 
     const personPeriods = sortedPeriodsByPerson.get(period.personId) || [];
     const orderIdx = periodIndexMap.get(period.id) ?? 0;
-    const isReturning = orderIdx > 0 || personPeriods.length > 1 && Boolean(person?.isQuickExitRecord);
+    const archivedPriorCount = db.employmentPeriods.filter(
+      (p) =>
+        p.archived &&
+        p.personId === period.personId &&
+        p.id !== period.id &&
+        ((p.actualStartDate || '') < (period.actualStartDate || '') ||
+          ((p.actualStartDate || '') === (period.actualStartDate || '') &&
+            (p.createdAt || '') < (period.createdAt || '')))
+    ).length;
+    const inferredPriorCount = orderIdx + archivedPriorCount;
+    const inferredReturning =
+      inferredPriorCount > 0 ||
+      (personPeriods.length > 1 && Boolean(person?.isQuickExitRecord));
+
+    const hireKind: ApplicationKind =
+      linkedApp?.kind === 'new' || linkedApp?.kind === 'return'
+        ? linkedApp.kind
+        : inferredReturning
+          ? 'return'
+          : 'new';
+    const isReturning = hireKind === 'return';
+    const previousPeriodsCount = isReturning
+      ? linkedApp?.previousPeriodsCount !== undefined
+        ? linkedApp.previousPeriodsCount
+        : inferredPriorCount
+      : 0;
 
     const department = period.department || linkedApp?.department || '';
     const jobTitle = period.jobTitle || linkedApp?.jobTitle || '';
@@ -939,6 +1189,8 @@ export function computeReportsData(
       nationalityLabel:
         person?.nationalityType === 'foreign' ? 'أجنبي' : 'مصري',
       isReturning,
+      hireKind,
+      previousPeriodsCount,
     });
   }
 

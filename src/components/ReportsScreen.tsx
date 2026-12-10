@@ -134,6 +134,56 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
     [db, query, reports]
   );
 
+  const dualNewHiresSeries = useMemo(() => {
+    const bucketMap = new Map<string, { newCount: number; returnCount: number }>();
+
+    const fromMatch = /^(\d{4})-(\d{2})/.exec((fromDate || '').trim());
+    const toMatch = /^(\d{4})-(\d{2})/.exec((toDate || '').trim());
+    if (fromMatch && toMatch) {
+      let y = Number(fromMatch[1]);
+      let m = Number(fromMatch[2]);
+      const endY = Number(toMatch[1]);
+      const endM = Number(toMatch[2]);
+      let guard = 0;
+      while ((y < endY || (y === endY && m <= endM)) && guard < 24) {
+        bucketMap.set(`${y}-${String(m).padStart(2, '0')}`, {
+          newCount: 0,
+          returnCount: 0,
+        });
+        m += 1;
+        if (m > 12) {
+          m = 1;
+          y += 1;
+        }
+        guard += 1;
+      }
+    }
+
+    for (const hire of reports.newHires) {
+      const ym = (hire.actualStartDate || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      if (!bucketMap.has(ym)) {
+        if (bucketMap.size >= 24) continue;
+        bucketMap.set(ym, { newCount: 0, returnCount: 0 });
+      }
+      const entry = bucketMap.get(ym)!;
+      if (hire.isReturning) {
+        entry.returnCount += 1;
+      } else {
+        entry.newCount += 1;
+      }
+    }
+
+    return Array.from(bucketMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([ym, counts]) => ({
+        key: ym,
+        label: `${ym.slice(5, 7)}/${ym.slice(2, 4)}`,
+        newCount: counts.newCount,
+        returnCount: counts.returnCount,
+      }));
+  }, [fromDate, toDate, reports.newHires]);
+
   const filterSummary = useMemo(() => {
     const parts: string[] = [];
     if (religion !== 'all') parts.push(`${AR.reports.filters.religion}: ${religion}`);
@@ -174,23 +224,23 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
 
     switch (activeTab) {
       case 'newHires': {
-        const deptCount = new Set(
-          reports.newHires.map((r) => r.department).filter(Boolean)
-        ).size;
         const firstTime = reports.newHires.length - reports.returningHiresCount;
         const kpis: ReportPrintKpi[] = [
           {
-            label: AR.reports.summaryLabels.totalHires.replace(':', ''),
-            value: reports.newHires.length,
-            tone: 'navy',
+            label: AR.reports.kpis.newHiresOnly,
+            value: firstTime,
+            tone: 'green',
           },
-          { label: AR.reports.kpis.firstTimeHires, value: firstTime, tone: 'green' },
           {
-            label: AR.reports.kpis.returningHires,
+            label: AR.reports.kpis.returningHiresCard,
             value: reports.returningHiresCount,
             tone: 'amber',
           },
-          { label: AR.reports.kpis.departmentsCount, value: deptCount },
+          {
+            label: AR.reports.kpis.totalHiresCard,
+            value: reports.newHires.length,
+            tone: 'navy',
+          },
         ];
         const tables: ReportPrintTableSection[] =
           reports.newHires.length === 0
@@ -207,6 +257,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                     c.category,
                     c.religion,
                     c.hireType,
+                    c.previousPeriodsCount,
                   ],
                   rows: reports.newHires.map((r) => ({
                     cells: [
@@ -219,8 +270,17 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                       { text: r.category || AR.common.dash },
                       { text: r.religion || AR.common.dash },
                       {
-                        text: r.isReturning ? AR.reports.returningBadge : AR.reports.newBadge,
+                        text: r.isReturning
+                          ? AR.reports.charts.dualReturnLabel
+                          : AR.reports.charts.dualNewLabel,
                         badgeTone: r.isReturning ? 'amber' : 'green',
+                      },
+                      {
+                        text:
+                          r.isReturning && r.previousPeriodsCount > 0
+                            ? String(r.previousPeriodsCount)
+                            : AR.common.dash,
+                        mono: true,
                       },
                     ],
                   })),
@@ -237,7 +297,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           letterhead,
           notices: [],
           kpis,
-          chart: chartsBundle.newHiresChart,
+          chart: undefined,
           tables,
           footerMode: 'approvals',
           suggestedFileName: buildReportPdfFileName('التعيينات-الجديدة', fromDate, toDate),
@@ -715,7 +775,13 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           [c.religion]: r.religion || AR.common.dash,
           [c.gender]: r.gender || AR.common.dash,
           [c.nationality]: r.nationalityLabel,
-          [c.hireType]: r.isReturning ? AR.reports.returningBadge : AR.reports.newBadge,
+          [c.hireType]: r.isReturning
+            ? AR.reports.charts.dualReturnLabel
+            : AR.reports.charts.dualNewLabel,
+          [c.previousPeriodsCount]:
+            r.isReturning && r.previousPeriodsCount > 0
+              ? r.previousPeriodsCount
+              : AR.common.dash,
         }));
         exportSheetsToExcel(
           [{ name: 'التعيينات الجديدة', rows }],
@@ -1215,61 +1281,180 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
         <div className="p-4">
           <ReportPrintTemplate payload={currentReportPayload}>
             {/* أ. التعيينات الجديدة */}
-            {activeTab === 'newHires' &&
-              (reports.newHires.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded">
-                  {AR.reports.noDataInPeriod}
+            {activeTab === 'newHires' && (
+              <div className="space-y-4">
+                {/* Inline Hiring Kind Quick Filter */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded text-xs">
+                    {(
+                      [
+                        { id: 'all', label: AR.reports.filters.all },
+                        { id: 'new', label: AR.reports.filters.returningNo },
+                        { id: 'returning', label: AR.reports.filters.returningYes },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setReturning(opt.id)}
+                        className={`px-3 py-1 rounded font-semibold transition-colors ${
+                          returning === opt.id
+                            ? 'bg-[#14476B] text-white'
+                            : 'text-slate-700 hover:bg-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              ) : (
-                <div className="overflow-x-auto border border-slate-300 rounded">
-                  <table className="w-full text-xs text-right">
-                    <thead className="bg-[#14476B] text-white">
-                      <tr>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.code}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.name}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.identity}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.startDate}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.department}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.jobTitle}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.category}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.religion}</th>
-                        <th className="px-3 py-2 font-bold">{AR.reports.columns.hireType}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {reports.newHires.map((row) => (
-                        <tr key={row.periodId} className="even:bg-slate-50/70 hover:bg-sky-50/40">
-                          <td className="px-3 py-2 font-mono font-bold text-[#14476B] tabular-nums">
-                            {row.employeeCode}
-                          </td>
-                          <td className="px-3 py-2">
-                            {renderPersonNameCell(row.personId, row.fullNameAr)}
-                          </td>
-                          <td className="px-3 py-2 font-mono tabular-nums text-slate-600">
-                            <span className="ltr-field">{row.identityDisplay}</span>
-                          </td>
-                          <td className="px-3 py-2 tabular-nums">{row.actualStartDate}</td>
-                          <td className="px-3 py-2">{row.department || AR.common.dash}</td>
-                          <td className="px-3 py-2">{row.jobTitle || AR.common.dash}</td>
-                          <td className="px-3 py-2">{row.category || AR.common.dash}</td>
-                          <td className="px-3 py-2">{row.religion || AR.common.dash}</td>
-                          <td className="px-3 py-2">
-                            {row.isReturning ? (
-                              <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
-                                {AR.reports.returningBadge}
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
-                                {AR.reports.newBadge}
-                              </span>
-                            )}
-                          </td>
+
+                {/* Dual-Bar Monthly Chart: جديد vs عودة */}
+                {dualNewHiresSeries.length > 0 && reports.newHires.length > 0 && (
+                  <section className="border border-slate-200 rounded-md p-3.5 bg-white space-y-2.5 print-avoid-break">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold text-[#14476B]">
+                        {AR.reports.charts.dualNewHiresTitle}
+                      </h4>
+                      <div className="flex items-center gap-3 text-[11px] font-semibold">
+                        <span className="inline-flex items-center gap-1.5 text-emerald-800">
+                          <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" />
+                          <span>{AR.reports.charts.dualNewLabel}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-amber-800">
+                          <span className="w-2.5 h-2.5 rounded-xs bg-amber-600 inline-block" />
+                          <span>{AR.reports.charts.dualReturnLabel}</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const maxVal = Math.max(
+                        1,
+                        ...dualNewHiresSeries.flatMap((pt) => [
+                          pt.newCount,
+                          pt.returnCount,
+                        ])
+                      );
+                      return (
+                        <div className="h-36 pt-5 border-b border-slate-300 flex items-end gap-2">
+                          {dualNewHiresSeries.map((pt) => {
+                            const newPct =
+                              pt.newCount <= 0
+                                ? 2
+                                : Math.max(
+                                    6,
+                                    Math.min(100, Math.round((pt.newCount / maxVal) * 100))
+                                  );
+                            const retPct =
+                              pt.returnCount <= 0
+                                ? 2
+                                : Math.max(
+                                    6,
+                                    Math.min(100, Math.round((pt.returnCount / maxVal) * 100))
+                                  );
+                            return (
+                              <div
+                                key={pt.key}
+                                className="flex-1 min-w-0 h-full flex flex-col items-center justify-end"
+                                title={`${pt.label}: ${AR.reports.charts.dualNewLabel} ${pt.newCount} / ${AR.reports.charts.dualReturnLabel} ${pt.returnCount}`}
+                              >
+                                <div className="w-full max-w-[44px] h-28 flex items-end justify-center gap-1">
+                                  <div className="flex-1 h-full flex flex-col items-center justify-end">
+                                    <span className="text-[10px] font-bold tabular-nums text-emerald-800 mb-0.5">
+                                      {pt.newCount}
+                                    </span>
+                                    <div
+                                      className="w-full rounded-t-xs bg-emerald-600"
+                                      style={{ height: `${newPct}%` }}
+                                    />
+                                  </div>
+                                  <div className="flex-1 h-full flex flex-col items-center justify-end">
+                                    <span className="text-[10px] font-bold tabular-nums text-amber-800 mb-0.5">
+                                      {pt.returnCount}
+                                    </span>
+                                    <div
+                                      className="w-full rounded-t-xs bg-amber-600"
+                                      style={{ height: `${retPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="text-[10px] text-slate-600 tabular-nums mt-1 truncate max-w-full">
+                                  {pt.label}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </section>
+                )}
+
+                {reports.newHires.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded">
+                    {AR.reports.noDataInPeriod}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-300 rounded">
+                    <table className="w-full text-xs text-right">
+                      <thead className="bg-[#14476B] text-white">
+                        <tr>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.code}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.name}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.identity}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.startDate}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.department}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.jobTitle}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.category}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.religion}</th>
+                          <th className="px-3 py-2 font-bold">{AR.reports.columns.hireType}</th>
+                          <th className="px-3 py-2 font-bold">
+                            {AR.reports.columns.previousPeriodsCount}
+                          </th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {reports.newHires.map((row) => (
+                          <tr key={row.periodId} className="even:bg-slate-50/70 hover:bg-sky-50/40">
+                            <td className="px-3 py-2 font-mono font-bold text-[#14476B] tabular-nums">
+                              {row.employeeCode}
+                            </td>
+                            <td className="px-3 py-2">
+                              {renderPersonNameCell(row.personId, row.fullNameAr)}
+                            </td>
+                            <td className="px-3 py-2 font-mono tabular-nums text-slate-600">
+                              <span className="ltr-field">{row.identityDisplay}</span>
+                            </td>
+                            <td className="px-3 py-2 tabular-nums">{row.actualStartDate}</td>
+                            <td className="px-3 py-2">{row.department || AR.common.dash}</td>
+                            <td className="px-3 py-2">{row.jobTitle || AR.common.dash}</td>
+                            <td className="px-3 py-2">{row.category || AR.common.dash}</td>
+                            <td className="px-3 py-2">{row.religion || AR.common.dash}</td>
+                            <td className="px-3 py-2">
+                              {row.isReturning ? (
+                                <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                                  {AR.reports.charts.dualReturnLabel}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
+                                  {AR.reports.charts.dualNewLabel}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 tabular-nums font-semibold text-slate-700">
+                              {row.isReturning && row.previousPeriodsCount > 0
+                                ? row.previousPeriodsCount
+                                : AR.common.dash}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* ب. المغادرون حسب السبب (مجمعة حسب سبب الترك) */}
             {activeTab === 'leavers' &&

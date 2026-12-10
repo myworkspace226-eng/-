@@ -1,7 +1,7 @@
 {
   "name": "printex-hr",
   "private": true,
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "نظام إدارة التعيينات – PRINTEX",
   "author": "PRINTEX",
   "type": "module",
