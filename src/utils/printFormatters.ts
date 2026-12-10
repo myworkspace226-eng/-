@@ -213,4 +213,15 @@ export function buildReportPdfFileName(
   return `PRINTEX-${cleanSlug}-${tag}.pdf`;
 }
 
+export function displayStatus(status?: string | null): string {
+  const clean = typeof status === 'string' ? status.trim() : '';
+  if (!clean) return '';
+  return clean === 'باشر' ? 'بدأ العمل' : clean;
+}
+
+export function normalizeStatusInput(input?: string | null): string {
+  const clean = typeof input === 'string' ? input.trim() : '';
+  if (!clean) return '';
+  return clean === 'بدأ العمل' || clean === 'باشر' ? 'باشر' : clean;
+}
 

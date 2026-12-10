@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Search, Shield } from 'lucide-react';
 import { PrintexDatabase } from '../types/hr';
 import { formatDateTimeArabic } from '../utils/validation';
+import { displayStatus } from '../utils/printFormatters';
 import { AR } from '../strings/ar';
 
 interface AuditLogScreenProps {
@@ -30,7 +31,9 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({ db }) => {
           log.entityLabel.toLowerCase().includes(q) ||
           log.fieldName.toLowerCase().includes(q) ||
           log.oldValue.toLowerCase().includes(q) ||
-          log.newValue.toLowerCase().includes(q)
+          log.newValue.toLowerCase().includes(q) ||
+          displayStatus(log.oldValue).toLowerCase().includes(q) ||
+          displayStatus(log.newValue).toLowerCase().includes(q)
         );
       })
       .sort((a, b) => (b.changedAt || '').localeCompare(a.changedAt || ''));
@@ -120,9 +123,11 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({ db }) => {
                         {log.fieldName}
                       </span>
                     </td>
-                    <td className="px-3.5 py-2 text-slate-600">{log.oldValue}</td>
+                    <td className="px-3.5 py-2 text-slate-600">
+                      {displayStatus(log.oldValue)}
+                    </td>
                     <td className="px-3.5 py-2 font-semibold text-[#14476B]">
-                      {log.newValue}
+                      {displayStatus(log.newValue)}
                     </td>
                   </tr>
                 ))}

@@ -24,6 +24,7 @@ import { importService } from '../services/importService';
 import {
   buildReportPdfFileName,
   DEFAULT_LETTERHEAD,
+  displayStatus,
   formatDateTimeDDMMYYYYHHMM,
   getPresetDateRange,
   ReportDatePreset,
@@ -582,7 +583,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                       },
                       { text: r.fullNameAr, bold: true },
                       { text: r.identityDisplay, mono: true, ltr: true },
-                      { text: r.status, badgeTone: 'amber' },
+                      { text: displayStatus(r.status), badgeTone: 'amber' },
                       { text: r.department || AR.common.dash },
                       { text: r.jobTitle || AR.common.dash },
                       { text: r.approvalDate || AR.common.dash },
@@ -677,7 +678,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           r.missingLabels.includes('الرقم القومي / الجواز')
         ).length;
         const missingStartDate = missingFiles.filter((r) =>
-          r.missingLabels.includes('تاريخ المباشرة')
+          r.missingLabels.includes('تاريخ بدء العمل')
         ).length;
         const totalMissingFields = missingFiles.reduce(
           (acc, r) => acc + r.missingCount,
@@ -877,7 +878,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           [c.code]: r.employeeCode ?? AR.common.dash,
           [c.name]: r.fullNameAr,
           [c.identity]: r.identityDisplay,
-          [c.status]: r.status,
+          [c.status]: displayStatus(r.status),
           [c.department]: r.department || AR.common.dash,
           [c.jobTitle]: r.jobTitle || AR.common.dash,
           [c.category]: r.category || AR.common.dash,
@@ -1679,7 +1680,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                           </td>
                           <td className="px-3 py-2">
                             <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
-                              {row.status}
+                              {displayStatus(row.status)}
                             </span>
                           </td>
                           <td className="px-3 py-2">{row.department || AR.common.dash}</td>

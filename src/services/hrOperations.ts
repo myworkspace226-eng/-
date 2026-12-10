@@ -456,7 +456,7 @@ export function applyManagerDecision(
     throw new Error('لم يتم العثور على طلب التوظيف المطلوب.');
   }
   if (app.status === 'باشر') {
-    throw new Error('لا يمكن تعديل قرار المدير لطلب تمت مباشرته بالفعل.');
+    throw new Error('لا يمكن تعديل قرار المدير لطلب بدأ العمل بالفعل.');
   }
 
   const person = db.people.find((p) => p.id === app.personId);
@@ -675,7 +675,7 @@ export function startEmploymentPeriod(
     throw new Error('لم يتم العثور على طلب التوظيف.');
   }
   if (app.status !== 'معتمد') {
-    throw new Error('لا يمكن تسجيل المباشرة إلا بعد اعتماد الطلب من المدير.');
+    throw new Error('لا يمكن تسجيل بدء العمل إلا بعد اعتماد الطلب من المدير.');
   }
 
   const person = db.people.find((p) => p.id === app.personId);
@@ -688,12 +688,12 @@ export function startEmploymentPeriod(
   );
   if (existingActiveForPerson) {
     throw new Error(
-      `لا يمكن مباشرة هذا العامل لأنه على رأس العمل حاليًا بكود وظيفي (${existingActiveForPerson.employeeCode}) منذ ${existingActiveForPerson.actualStartDate}. يجب إنهاء خدمته أولًا.`
+      `لا يمكن تسجيل بدء العمل لهذا العامل لأنه على رأس العمل حاليًا بكود وظيفي (${existingActiveForPerson.employeeCode}) منذ ${existingActiveForPerson.actualStartDate}. يجب إنهاء خدمته أولًا.`
     );
   }
 
   if (!input.actualStartDate?.trim()) {
-    throw new Error('تاريخ المباشرة الفعلية مطلوب.');
+    throw new Error('تاريخ بدء العمل الفعلي مطلوب.');
   }
 
   const codeCheck = inspectEmployeeCode(db, input.employeeCode);
@@ -751,7 +751,7 @@ export function startEmploymentPeriod(
   addLog(
     'period',
     periodId,
-    'تاريخ المباشرة الفعلية',
+    'تاريخ بدء العمل الفعلي',
     '—',
     input.actualStartDate.trim()
   );
@@ -804,7 +804,7 @@ export function endPeriod(
   }
   if (!period.startDateUnknown && input.exitDate < period.actualStartDate) {
     throw new Error(
-      `تاريخ انتهاء الخدمة لا يمكن أن يسبق تاريخ المباشرة (${period.actualStartDate}).`
+      `تاريخ انتهاء الخدمة لا يمكن أن يسبق تاريخ بدء العمل (${period.actualStartDate}).`
     );
   }
   if (!input.exitReason?.trim()) {
@@ -993,7 +993,7 @@ export function createQuickExitRecord(
       entityType: 'period',
       entityId: periodId,
       entityLabel: label,
-      fieldName: 'تاريخ المباشرة الفعلية',
+      fieldName: 'تاريخ بدء العمل الفعلي',
       oldValue: '—',
       newValue: effectiveStartDate,
       changedAt: now,
@@ -1731,7 +1731,7 @@ const MISSING_FIELD_LABELS: Record<MissingFieldKey, string> = {
   station: 'المحطة',
   gender: 'النوع',
   religion: 'الديانة',
-  startDate: 'تاريخ المباشرة',
+  startDate: 'تاريخ بدء العمل',
   department: 'القسم',
   jobTitle: 'الوظيفة',
 };
@@ -1973,17 +1973,17 @@ export function applyQuickCompletePerson(
       if (input.actualStartDate !== undefined && input.actualStartDate.trim()) {
         const cleanDate = input.actualStartDate.trim();
         if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
-          throw new Error('صيغة تاريخ المباشرة غير صالحة.');
+          throw new Error('صيغة تاريخ بدء العمل غير صالحة.');
         }
         if (targetPeriod.endDate && cleanDate > targetPeriod.endDate) {
           throw new Error(
-            `تاريخ المباشرة لا يمكن أن يسبق/يتجاوز تاريخ الانتهاء (${targetPeriod.endDate}).`
+            `تاريخ بدء العمل لا يمكن أن يسبق/يتجاوز تاريخ الانتهاء (${targetPeriod.endDate}).`
           );
         }
         track(
           'period',
           targetPeriod.id,
-          'تاريخ المباشرة الفعلية',
+          'تاريخ بدء العمل الفعلي',
           targetPeriod.startDateUnknown ? 'غير محدد' : targetPeriod.actualStartDate,
           cleanDate
         );

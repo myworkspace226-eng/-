@@ -40,7 +40,7 @@ import {
   pickGendered,
   suggestNextEmployeeCode,
 } from '../utils/validation';
-import { resolvePersonGender } from '../utils/printFormatters';
+import { displayStatus, resolvePersonGender } from '../utils/printFormatters';
 import { PrintActionBar } from './forms/PrintActionBar';
 import {
   DocumentsEditor,
@@ -409,7 +409,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
       return;
     }
     if (!actualStartDate) {
-      setStartError('تاريخ المباشرة الفعلية مطلوب.');
+      setStartError('تاريخ بدء العمل الفعلي مطلوب.');
       return;
     }
     if (!Number.isInteger(parsedCode) || parsedCode <= 0) {
@@ -436,7 +436,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
       await onCommitDatabase(nextDb);
     } catch (err) {
       setStartError(
-        err instanceof Error ? err.message : 'تعذر تسجيل المباشرة وفتح فترة العمل.'
+        err instanceof Error ? err.message : 'تعذر تسجيل بدء العمل وفتح فترة العمل.'
       );
     } finally {
       setIsStartingWork(false);
@@ -671,7 +671,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                 application.status
               )}`}
             >
-              {application.status}
+              {displayStatus(application.status)}
             </span>
           </div>
         </div>
@@ -966,7 +966,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
             </div>
             {(application.status === 'مرفوض' || application.status === 'لم يحضر') && (
               <span className="text-xs font-semibold text-slate-600">
-                {AR.workflow.rejectedOrNoShowBannerPrefix} {application.status}
+                {AR.workflow.rejectedOrNoShowBannerPrefix} {displayStatus(application.status)}
               </span>
             )}
           </div>
@@ -1392,7 +1392,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                     </div>
                     <div className="text-red-800 mt-0.5 tabular-nums">
                       القسم: {codeInspection.activeConflictPeriod.department || '—'} ·
-                      تاريخ المباشرة: {codeInspection.activeConflictPeriod.actualStartDate}
+                      تاريخ بدء العمل: {codeInspection.activeConflictPeriod.actualStartDate}
                     </div>
                   </div>
                 </div>

@@ -15,7 +15,7 @@ const TEMPLATE_COLUMNS = [
   'القسم',
   'الوظيفة',
   'الفئة',
-  'تاريخ المباشرة',
+  'تاريخ بدء العمل',
   'الهاتف',
   'العنوان',
   'المحطة',
@@ -55,7 +55,10 @@ const HEADER_FIELD_MAP = {
   'القسم': 'department',
   'الوظيفة': 'jobTitle',
   'الفئة': 'category',
+  'تاريخ بدء العمل': 'actualStartDate',
+  'تاريخ بدء العمل الفعلي': 'actualStartDate',
   'تاريخ المباشرة': 'actualStartDate',
+  'تاريخ المباشرة الفعلية': 'actualStartDate',
   'الهاتف': 'phone',
   'العنوان': 'address',
   'المحطة': 'station',
@@ -235,6 +238,13 @@ function normalizeHeaderName(raw) {
     .trim();
 }
 
+function normalizeStatusInput(input) {
+  const clean = typeof input === 'string' ? input.trim() : '';
+  if (!clean) return '';
+  if (clean === 'بدأ العمل' || clean === 'باشر') return 'باشر';
+  return clean;
+}
+
 function sanitizeTextValue(raw) {
   if (raw === undefined || raw === null) {
     return { text: '', sanitized: false };
@@ -347,7 +357,7 @@ function parseStartDateCell(rawVal, formattedText) {
     return {
       ok: false,
       rawDisplay: formattedText || String(rawVal),
-      error: `تاريخ المباشرة غير صالح (${formattedText || rawVal}). الصيغ المقبولة: YYYY-MM-DD أو DD/MM/YYYY أو رقم Excel.`,
+      error: `تاريخ بدء العمل غير صالح (${formattedText || rawVal}). الصيغ المقبولة: YYYY-MM-DD أو DD/MM/YYYY أو رقم Excel.`,
     };
   }
 
@@ -356,7 +366,7 @@ function parseStartDateCell(rawVal, formattedText) {
     return {
       ok: false,
       rawDisplay,
-      error: `تاريخ المباشرة غير صالح (${rawDisplay}).`,
+      error: `تاريخ بدء العمل غير صالح (${rawDisplay}).`,
     };
   }
 
@@ -377,7 +387,7 @@ function parseStartDateCell(rawVal, formattedText) {
     return {
       ok: false,
       rawDisplay,
-      error: `تاريخ المباشرة غير صالح (${rawDisplay}).`,
+      error: `تاريخ بدء العمل غير صالح (${rawDisplay}).`,
     };
   }
 
@@ -398,7 +408,7 @@ function parseStartDateCell(rawVal, formattedText) {
     return {
       ok: false,
       rawDisplay,
-      error: `تاريخ المباشرة غير صالح (${rawDisplay}).`,
+      error: `تاريخ بدء العمل غير صالح (${rawDisplay}).`,
     };
   }
 
@@ -417,7 +427,7 @@ function parseStartDateCell(rawVal, formattedText) {
   return {
     ok: false,
     rawDisplay,
-    error: `تاريخ المباشرة غير صالح (${rawDisplay}). الصيغ المقبولة: YYYY-MM-DD أو DD/MM/YYYY أو رقم Excel.`,
+    error: `تاريخ بدء العمل غير صالح (${rawDisplay}). الصيغ المقبولة: YYYY-MM-DD أو DD/MM/YYYY أو رقم Excel.`,
   };
 }
 
@@ -1180,6 +1190,7 @@ module.exports = {
   sanitizeRehireGapMonths,
   getEffectiveRehireGapMonths,
   addMonthsISO,
+  normalizeStatusInput,
   parseStartDateCell,
   parseEgyptianNationalId,
   generateImportTemplateBuffer,

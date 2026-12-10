@@ -17,6 +17,8 @@ import {
   ChevronUp,
   CheckCircle2,
   AlertTriangle,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import {
   ApplicationCategory,
@@ -50,6 +52,8 @@ import {
 } from '../utils/validation';
 import {
   deriveGenderFromEgyptianId,
+  displayStatus,
+  formatDateDDMMYYYY,
   isMilitaryRequired,
   resolveMilitaryStatusDisplay,
   resolvePersonGender,
@@ -97,6 +101,161 @@ function getAppBadgeClass(status: ApplicationRecord['status']): string {
   }
 }
 
+export type PeopleSortKey = 'name' | 'code' | 'regDate' | 'startDate';
+export type SortDirection = 'asc' | 'desc';
+
+export interface PersonSortMetrics {
+  person: PersonRecord;
+  employeeCode: number | null;
+  earliestRegDate: string | null;
+  latestStartDate: string | null;
+  activePeriod: EmploymentPeriodRecord | undefined;
+  latestPeriod: EmploymentPeriodRecord | undefined;
+  latestApp: ApplicationRecord | undefined;
+}
+
+const ARABIC_COLLATOR = new Intl.Collator('ar');
+
+export function parseValidISODate(raw?: string | null): string | null {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const [yStr, mStr, dStr] = clean.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() + 1 !== m ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return clean;
+}
+
+export function extractPersonSortMetrics(
+  person: PersonRecord,
+  personPeriods: EmploymentPeriodRecord[],
+  personApps: ApplicationRecord[]
+): PersonSortMetrics {
+  const activePeriod = personPeriods.find((p) => p.status === 'نشط');
+  const latestPeriod = [...personPeriods].sort((a, b) =>
+    (b.actualStartDate || '').localeCompare(a.actualStartDate || '')
+  )[0];
+  const latestApp = [...personApps].sort((a, b) =>
+    (b.registrationDate || '').localeCompare(a.registrationDate || '')
+  )[0];
+
+  const codeSource = activePeriod || latestPeriod;
+  const employeeCode =
+    codeSource && Number.isFinite(codeSource.employeeCode)
+      ? codeSource.employeeCode
+      : null;
+
+  let earliestRegDate: string | null = null;
+  for (const app of personApps) {
+    const valid = parseValidISODate(app.registrationDate);
+    if (!valid) continue;
+    if (earliestRegDate === null || valid < earliestRegDate) {
+      earliestRegDate = valid;
+    }
+  }
+
+  let latestStartDate: string | null = null;
+  for (const period of personPeriods) {
+    if (period.startDateUnknown) continue;
+    const valid = parseValidISODate(period.actualStartDate);
+    if (!valid) continue;
+    if (latestStartDate === null || valid > latestStartDate) {
+      latestStartDate = valid;
+    }
+  }
+
+  return {
+    person,
+    employeeCode,
+    earliestRegDate,
+    latestStartDate,
+    activePeriod,
+    latestPeriod,
+    latestApp,
+  };
+}
+
+function compareNullableStrings(
+  a: string | null,
+  b: string | null,
+  dir: SortDirection,
+  compareNonNull: (x: string, y: string) => number
+): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const cmp = compareNonNull(a, b);
+  return dir === 'asc' ? cmp : -cmp;
+}
+
+function compareNullableNumbers(
+  a: number | null,
+  b: number | null,
+  dir: SortDirection
+): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const cmp = a - b;
+  return dir === 'asc' ? cmp : -cmp;
+}
+
+export function comparePersonSortMetrics(
+  a: PersonSortMetrics,
+  b: PersonSortMetrics,
+  sortKey: PeopleSortKey,
+  sortDir: SortDirection
+): number {
+  let primary = 0;
+
+  if (sortKey === 'name') {
+    const aName = (a.person.fullNameAr || '').trim() || null;
+    const bName = (b.person.fullNameAr || '').trim() || null;
+    primary = compareNullableStrings(aName, bName, sortDir, (x, y) =>
+      ARABIC_COLLATOR.compare(x, y)
+    );
+  } else if (sortKey === 'code') {
+    primary = compareNullableNumbers(a.employeeCode, b.employeeCode, sortDir);
+  } else if (sortKey === 'regDate') {
+    primary = compareNullableStrings(
+      a.earliestRegDate,
+      b.earliestRegDate,
+      sortDir,
+      (x, y) => (x < y ? -1 : x > y ? 1 : 0)
+    );
+  } else if (sortKey === 'startDate') {
+    primary = compareNullableStrings(
+      a.latestStartDate,
+      b.latestStartDate,
+      sortDir,
+      (x, y) => (x < y ? -1 : x > y ? 1 : 0)
+    );
+  }
+
+  if (primary !== 0) return primary;
+
+  // Fixed ascending tie-breaker chain: code -> name -> id (nulls always last)
+  const tieCode = compareNullableNumbers(a.employeeCode, b.employeeCode, 'asc');
+  if (tieCode !== 0) return tieCode;
+
+  const aName = (a.person.fullNameAr || '').trim() || null;
+  const bName = (b.person.fullNameAr || '').trim() || null;
+  const tieName = compareNullableStrings(aName, bName, 'asc', (x, y) =>
+    ARABIC_COLLATOR.compare(x, y)
+  );
+  if (tieName !== 0) return tieName;
+
+  return a.person.id < b.person.id ? -1 : a.person.id > b.person.id ? 1 : 0;
+}
+
 export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   db,
   isReadOnly,
@@ -112,6 +271,8 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'all' | ApplicationCategory>(
     'all'
   );
+  const [sortKey, setSortKey] = useState<PeopleSortKey>('startDate');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
 
   const [editingPerson, setEditingPerson] = useState<PersonRecord | null>(null);
   const [editForm, setEditForm] = useState({
@@ -203,6 +364,21 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     return map;
   }, [db.applications]);
 
+  const metricsByPerson = useMemo(() => {
+    const map = new Map<string, PersonSortMetrics>();
+    for (const person of db.people) {
+      map.set(
+        person.id,
+        extractPersonSortMetrics(
+          person,
+          periodsByPerson.get(person.id) || [],
+          appsByPerson.get(person.id) || []
+        )
+      );
+    }
+    return map;
+  }, [db.people, periodsByPerson, appsByPerson]);
+
   const filteredPeople = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
@@ -259,7 +435,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         if ((person.religion || '').toLowerCase().includes(q)) return true;
         if ((person.maritalStatus || '').toLowerCase().includes(q)) return true;
         if (
-          personApps.some((a) => (a.category || '').toLowerCase().includes(q))
+          personApps.some(
+            (a) =>
+              (a.category || '').toLowerCase().includes(q) ||
+              a.status.toLowerCase().includes(q) ||
+              displayStatus(a.status).toLowerCase().includes(q)
+          )
         ) {
           return true;
         }
@@ -271,16 +452,35 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
 
         return false;
       })
-      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      .sort((a, b) => {
+        const ma =
+          metricsByPerson.get(a.id) ||
+          extractPersonSortMetrics(
+            a,
+            periodsByPerson.get(a.id) || [],
+            appsByPerson.get(a.id) || []
+          );
+        const mb =
+          metricsByPerson.get(b.id) ||
+          extractPersonSortMetrics(
+            b,
+            periodsByPerson.get(b.id) || [],
+            appsByPerson.get(b.id) || []
+          );
+        return comparePersonSortMetrics(ma, mb, sortKey, sortDir);
+      });
   }, [
     db.people,
     periodsByPerson,
     appsByPerson,
+    metricsByPerson,
     filter,
     genderFilter,
     religionFilter,
     categoryFilter,
     searchQuery,
+    sortKey,
+    sortDir,
   ]);
 
   const missingInfoByPerson = useMemo(() => {
@@ -1144,7 +1344,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                             app.status
                           )}`}
                         >
-                          {app.status}
+                          {displayStatus(app.status)}
                         </span>
                       </div>
 
@@ -2315,6 +2515,41 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                 </button>
               ))}
             </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 border-r border-slate-200 pr-2.5">
+              <label
+                htmlFor="people-sort-key"
+                className="text-slate-600 font-semibold whitespace-nowrap"
+              >
+                {AR.people.sort.label}
+              </label>
+              <select
+                id="people-sort-key"
+                value={sortKey}
+                onChange={(e) => setSortKey(e.target.value as PeopleSortKey)}
+                className="px-2 py-0.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+              >
+                <option value="name">{AR.people.sort.byName}</option>
+                <option value="code">{AR.people.sort.byCode}</option>
+                <option value="regDate">{AR.people.sort.byRegDate}</option>
+                <option value="startDate">{AR.people.sort.byStartDate}</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                aria-label={sortDir === 'asc' ? AR.people.sort.asc : AR.people.sort.desc}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-semibold whitespace-nowrap transition-colors"
+              >
+                {sortDir === 'asc' ? (
+                  <ArrowUp className="w-3 h-3 text-[#14476B]" />
+                ) : (
+                  <ArrowDown className="w-3 h-3 text-[#14476B]" />
+                )}
+                <span>
+                  {sortDir === 'asc' ? AR.people.sort.asc : AR.people.sort.desc}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -2354,6 +2589,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colIdentity}</th>
                   <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colPhone}</th>
                   <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colCode}</th>
+                  <th className="px-3.5 py-2.5 font-semibold whitespace-nowrap">
+                    {AR.people.table.colRegDate}
+                  </th>
+                  <th className="px-3.5 py-2.5 font-semibold whitespace-nowrap">
+                    {AR.people.table.colStartDate}
+                  </th>
                   <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colCounts}</th>
                   <th className="px-3.5 py-2.5 font-semibold">{AR.people.table.colStatus}</th>
                 </tr>
@@ -2362,13 +2603,16 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                 {filteredPeople.map((person) => {
                   const personPeriods = periodsByPerson.get(person.id) || [];
                   const personApps = appsByPerson.get(person.id) || [];
-                  const activePeriod = personPeriods.find((p) => p.status === 'نشط');
-                  const latestPeriod = [...personPeriods].sort((a, b) =>
-                    (b.actualStartDate || '').localeCompare(a.actualStartDate || '')
-                  )[0];
-                  const latestApp = [...personApps].sort((a, b) =>
-                    (b.registrationDate || '').localeCompare(a.registrationDate || '')
-                  )[0];
+                  const metrics =
+                    metricsByPerson.get(person.id) ||
+                    extractPersonSortMetrics(person, personPeriods, personApps);
+                  const {
+                    activePeriod,
+                    latestPeriod,
+                    latestApp,
+                    earliestRegDate,
+                    latestStartDate,
+                  } = metrics;
                   const rowMissing = missingInfoByPerson.get(person.id);
                   const rowGender = resolvePersonGender(person);
 
@@ -2407,6 +2651,20 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           <span className="text-slate-400">{AR.common.dash}</span>
                         )}
                       </td>
+                      <td className="px-3.5 py-2 whitespace-nowrap tabular-nums text-slate-700">
+                        {earliestRegDate ? (
+                          formatDateDDMMYYYY(earliestRegDate)
+                        ) : (
+                          <span className="text-slate-400">{AR.common.dash}</span>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-2 whitespace-nowrap tabular-nums text-slate-700">
+                        {latestStartDate ? (
+                          formatDateDDMMYYYY(latestStartDate)
+                        ) : (
+                          <span className="text-slate-400">{AR.common.dash}</span>
+                        )}
+                      </td>
                       <td className="px-3.5 py-2 tabular-nums text-slate-700">
                         <span>
                           {personPeriods.length} {AR.people.table.periodUnit}
@@ -2432,7 +2690,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                                 latestApp.status
                               )}`}
                             >
-                              {latestApp.status}
+                              {displayStatus(latestApp.status)}
                             </span>
                           ) : (
                             <span className="px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded">
