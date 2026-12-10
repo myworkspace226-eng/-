@@ -902,6 +902,99 @@ app.whenReady().then(() => {
     if (typeof relativePath !== 'string') return null;
     return storageManager.readAttachment(relativePath);
   });
+  ipcMain.handle('storage:delete-attachment', (_event, payload) => {
+    const info = storageManager.getInfo();
+    if (info.isReadOnlyMode) {
+      throw new Error('التطبيق في وضع القراءة فقط (نسخة للاطلاع) ولا يمكن حذف مرفقات.');
+    }
+
+    const relativePath =
+      typeof payload === 'string'
+        ? payload
+        : payload && typeof payload.relativePath === 'string'
+          ? payload.relativePath
+          : '';
+    const applicationId =
+      payload && typeof payload === 'object' && typeof payload.applicationId === 'string'
+        ? payload.applicationId.trim()
+        : '';
+
+    const normalizedRel = String(relativePath || '')
+      .replace(/\\/g, '/')
+      .trim();
+
+    if (
+      !normalizedRel ||
+      normalizedRel.includes('\0') ||
+      normalizedRel.startsWith('/') ||
+      normalizedRel.split('/').includes('..') ||
+      !normalizedRel.startsWith('attachments/')
+    ) {
+      return { ok: false, deleted: false, reason: 'invalid-path' };
+    }
+
+    const dataDir = path.resolve(storageManager.getDataFolderPath());
+    const attachmentsDir = path.resolve(storageManager.getAttachmentsFolderPath());
+    const targetPath = path.resolve(dataDir, normalizedRel);
+
+    if (
+      targetPath === attachmentsDir ||
+      !targetPath.startsWith(attachmentsDir + path.sep) ||
+      path.dirname(targetPath) !== attachmentsDir
+    ) {
+      return { ok: false, deleted: false, reason: 'outside-attachments' };
+    }
+
+    const loaded = storageManager.loadDatabase();
+    const apps = (loaded && loaded.database && loaded.database.applications) || [];
+    if (applicationId) {
+      const targetApp = apps.find((a) => a.id === applicationId);
+      const isOwned =
+        targetApp &&
+        Array.isArray(targetApp.attachments) &&
+        targetApp.attachments.some(
+          (att) =>
+            att &&
+            typeof att.relativePath === 'string' &&
+            att.relativePath.replace(/\\/g, '/').trim() === normalizedRel
+        );
+      if (!isOwned) {
+        return { ok: false, deleted: false, reason: 'not-owned-by-application' };
+      }
+    } else {
+      const isOwnedByAnyApp = apps.some(
+        (a) =>
+          Array.isArray(a.attachments) &&
+          a.attachments.some(
+            (att) =>
+              att &&
+              typeof att.relativePath === 'string' &&
+              att.relativePath.replace(/\\/g, '/').trim() === normalizedRel
+          )
+      );
+      if (!isOwnedByAnyApp) {
+        return { ok: false, deleted: false, reason: 'unlinked-attachment' };
+      }
+    }
+
+    if (!fs.existsSync(targetPath)) {
+      return { ok: true, deleted: false, reason: 'missing-on-disk' };
+    }
+
+    const stat = fs.lstatSync(targetPath);
+    if (stat.isSymbolicLink() || stat.isDirectory()) {
+      return { ok: false, deleted: false, reason: 'unsafe-file-type' };
+    }
+
+    const realAttachmentsDir = fs.realpathSync(attachmentsDir);
+    const realTargetDir = fs.realpathSync(path.dirname(targetPath));
+    if (realTargetDir !== realAttachmentsDir) {
+      return { ok: false, deleted: false, reason: 'symlink-escape' };
+    }
+
+    fs.unlinkSync(targetPath);
+    return { ok: true, deleted: true };
+  });
   ipcMain.handle('storage:set-data-folder', (_event, folderPath) => {
     if (typeof folderPath !== 'string') {
       throw new Error('مسار المجلد غير صالح.');

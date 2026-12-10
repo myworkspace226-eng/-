@@ -9,11 +9,14 @@ import {
   Clock,
   Layers,
   Save,
+  FileCheck2,
 } from 'lucide-react';
 import {
   ApplicationCategory,
   ApplicationKind,
   ApplicationRecord,
+  AttachmentRecord,
+  DocumentChecklistItem,
   PracticalTestStatus,
   PrintexDatabase,
 } from '../types/hr';
@@ -30,6 +33,7 @@ import {
   MAX_CUSTOM_VALUE_LEN,
   sanitizeCustomValues,
   sanitizePrintSections,
+  storageService,
 } from '../services/storageService';
 import {
   getTodayISO,
@@ -38,6 +42,14 @@ import {
 } from '../utils/validation';
 import { resolvePersonGender } from '../utils/printFormatters';
 import { PrintActionBar } from './forms/PrintActionBar';
+import {
+  DocumentsEditor,
+  PendingAttachment,
+  applyApplicationDocumentsUpdate,
+  deleteAttachmentFileBridge,
+  normalizeDocumentsChecklist,
+  summarizeDocumentsChanges,
+} from './DocumentsEditor';
 import { AR } from '../strings/ar';
 
 export function updateApplicationCustomValues(
@@ -180,6 +192,24 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   const [isSavingKind, setIsSavingKind] = useState(false);
   const [kindEditErr, setKindEditErr] = useState<string | null>(null);
 
+  // Documents Checklist & Attachments Post-Registration Editor State
+  const [isEditingDocs, setIsEditingDocs] = useState(false);
+  const [docsChecklistDraft, setDocsChecklistDraft] = useState<DocumentChecklistItem[]>([]);
+  const [docsMarkedForDeleteIds, setDocsMarkedForDeleteIds] = useState<string[]>([]);
+  const [docsPendingAttachments, setDocsPendingAttachments] = useState<PendingAttachment[]>([]);
+  const [isCompressingDocs, setIsCompressingDocs] = useState(false);
+  const [isSavingDocs, setIsSavingDocs] = useState(false);
+  const [docsSaveError, setDocsSaveError] = useState<string | null>(null);
+  const [docsSavedMsg, setDocsSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setIsEditingDocs(false);
+    setDocsMarkedForDeleteIds([]);
+    setDocsPendingAttachments([]);
+    setDocsSaveError(null);
+    setDocsSavedMsg(null);
+  }, [application?.id]);
+
   useEffect(() => {
     if (!application) return;
     if (application.status === 'مرفوض' || application.status === 'لم يحضر') {
@@ -210,17 +240,58 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     setIsEditingKind(false);
     setKindDraft(kindMeta.kind);
     setKindEditErr(null);
+    setDocsChecklistDraft(
+      normalizeDocumentsChecklist(
+        db.settings.documentItems,
+        application.documentsChecklist
+      )
+    );
   }, [
     application?.id,
     application?.status,
     application?.monthlySalary,
     application?.customValues,
+    application?.documentsChecklist,
+    db.settings.documentItems,
     kindMeta.kind,
   ]);
 
   useEffect(() => {
     setEmployeeCodeInput(String(suggestedCode));
   }, [suggestedCode, applicationId]);
+
+  const docsHasUnsavedChanges = useMemo(() => {
+    if (!application) return false;
+    if (docsMarkedForDeleteIds.length > 0 || docsPendingAttachments.length > 0) {
+      return true;
+    }
+    const baseChecklist = normalizeDocumentsChecklist(
+      db.settings.documentItems,
+      application.documentsChecklist
+    );
+    const nextChecklist = normalizeDocumentsChecklist(
+      db.settings.documentItems,
+      docsChecklistDraft
+    ).map((item) => ({
+      ...item,
+      note: item.note.trim(),
+    }));
+    const existingAttachments = Array.isArray(application.attachments)
+      ? application.attachments
+      : [];
+    return summarizeDocumentsChanges(
+      baseChecklist,
+      nextChecklist,
+      existingAttachments,
+      existingAttachments
+    ).changed;
+  }, [
+    application,
+    db.settings.documentItems,
+    docsChecklistDraft,
+    docsMarkedForDeleteIds,
+    docsPendingAttachments,
+  ]);
 
   const personGender = person ? resolvePersonGender(person) : undefined;
 
@@ -444,6 +515,100 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     }
   };
 
+  const resetDocsDraftFromApplication = () => {
+    setDocsChecklistDraft(
+      normalizeDocumentsChecklist(
+        db.settings.documentItems,
+        application.documentsChecklist
+      )
+    );
+    setDocsMarkedForDeleteIds([]);
+    setDocsPendingAttachments([]);
+    setDocsSaveError(null);
+    setDocsSavedMsg(null);
+  };
+
+  const handleToggleDocsEditor = () => {
+    if (isEditingDocs) {
+      resetDocsDraftFromApplication();
+      setIsEditingDocs(false);
+    } else {
+      resetDocsDraftFromApplication();
+      setIsEditingDocs(true);
+    }
+  };
+
+  const handleCancelDocsEditor = () => {
+    resetDocsDraftFromApplication();
+    setIsEditingDocs(false);
+  };
+
+  const handleSaveDocumentsEdit = async () => {
+    if (isReadOnly || isSavingDocs || isCompressingDocs) return;
+    setIsSavingDocs(true);
+    setDocsSaveError(null);
+    setDocsSavedMsg(null);
+    try {
+      const now = new Date().toISOString();
+      const existingAttachments = Array.isArray(application.attachments)
+        ? application.attachments
+        : [];
+      const markedSet = new Set(docsMarkedForDeleteIds);
+      const remainingExisting = existingAttachments.filter(
+        (att) => !markedSet.has(att.id)
+      );
+      const toRemove = existingAttachments.filter((att) =>
+        markedSet.has(att.id)
+      );
+
+      const newlySaved: AttachmentRecord[] = [];
+      for (const pending of docsPendingAttachments) {
+        const stored = await storageService.saveAttachment(
+          pending.fileName,
+          pending.dataUrl
+        );
+        newlySaved.push({
+          id: pending.id,
+          fileName: pending.fileName,
+          relativePath: stored.relativePath,
+          mimeType: 'image/jpeg',
+          sizeBytes: stored.sizeBytes,
+          addedAt: now,
+        });
+      }
+
+      const remainingPathSet = new Set(
+        remainingExisting.map((att) => att.relativePath)
+      );
+      for (const removedAtt of toRemove) {
+        if (!remainingPathSet.has(removedAtt.relativePath)) {
+          await deleteAttachmentFileBridge(
+            removedAtt.relativePath,
+            application.id
+          );
+        }
+      }
+
+      const nextAttachments = [...remainingExisting, ...newlySaved];
+      const { nextDb } = applyApplicationDocumentsUpdate(db, {
+        applicationId: application.id,
+        checklist: docsChecklistDraft,
+        nextAttachments,
+      });
+      await onCommitDatabase(nextDb);
+
+      setDocsPendingAttachments([]);
+      setDocsMarkedForDeleteIds([]);
+      setDocsSavedMsg(AR.workflow.docsSavedNotice);
+    } catch (err) {
+      setDocsSaveError(
+        err instanceof Error ? err.message : AR.hiring.errors.saveFallback
+      );
+    } finally {
+      setIsSavingDocs(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Workflow Header */}
@@ -484,13 +649,31 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
               )}
             </div>
           </div>
-          <span
-            className={`px-2.5 py-1 text-xs font-bold rounded border ${getStatusBadge(
-              application.status
-            )}`}
-          >
-            {application.status}
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleDocsEditor}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded border transition-colors ${
+                isEditingDocs
+                  ? 'bg-[#14476B] text-white border-[#14476B]'
+                  : 'bg-slate-50 text-[#14476B] border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              <span>
+                {isEditingDocs
+                  ? AR.workflow.docsHideButton
+                  : AR.workflow.docsEditButton}
+              </span>
+            </button>
+            <span
+              className={`px-2.5 py-1 text-xs font-bold rounded border ${getStatusBadge(
+                application.status
+              )}`}
+            >
+              {application.status}
+            </span>
+          </div>
         </div>
 
         {isEditingKind && !isReadOnly && (
@@ -533,6 +716,51 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
           </div>
         )}
       </div>
+
+      {isEditingDocs && (
+        <DocumentsEditor
+          mode="standalone-edit"
+          title={AR.workflow.docsEditButton}
+          documentItems={db.settings.documentItems}
+          checklist={docsChecklistDraft}
+          onChecklistChange={(nextChecklist) => {
+            setDocsChecklistDraft(nextChecklist);
+            setDocsSavedMsg(null);
+            setDocsSaveError(null);
+          }}
+          existingAttachments={application.attachments || []}
+          markedForDeleteIds={docsMarkedForDeleteIds}
+          onToggleDeleteExistingAttachment={(attachmentId) => {
+            setDocsMarkedForDeleteIds((prev) =>
+              prev.includes(attachmentId) ? prev : [...prev, attachmentId]
+            );
+            setDocsSavedMsg(null);
+            setDocsSaveError(null);
+          }}
+          pendingAttachments={docsPendingAttachments}
+          onAddPendingAttachments={(added) => {
+            setDocsPendingAttachments((prev) => [...prev, ...added]);
+            setDocsSavedMsg(null);
+            setDocsSaveError(null);
+          }}
+          onRemovePendingAttachment={(pendingId) => {
+            setDocsPendingAttachments((prev) =>
+              prev.filter((item) => item.id !== pendingId)
+            );
+            setDocsSavedMsg(null);
+            setDocsSaveError(null);
+          }}
+          isReadOnly={isReadOnly}
+          isCompressing={isCompressingDocs}
+          onCompressingChange={setIsCompressingDocs}
+          onSave={handleSaveDocumentsEdit}
+          onCancel={handleCancelDocsEditor}
+          isSaving={isSavingDocs}
+          saveError={docsSaveError}
+          saveSuccessMessage={docsSavedMsg}
+          hasUnsavedChanges={docsHasUnsavedChanges}
+        />
+      )}
 
       {showPrintBar && (
         <PrintActionBar

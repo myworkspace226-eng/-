@@ -5,8 +5,6 @@ import {
   ShieldAlert,
   History,
   CheckCircle2,
-  Upload,
-  Trash2,
   UserCheck,
   UserPlus,
   RotateCcw,
@@ -44,11 +42,15 @@ import {
   deriveGenderFromEgyptianId,
   isMilitaryRequired,
 } from '../utils/printFormatters';
-import { compressImageToJpeg } from '../utils/imageCompression';
 import { inferApplicationKind } from '../services/hrOperations';
 import { storageService } from '../services/storageService';
 import { PersonHistoryModal } from './PersonHistoryModal';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
+import {
+  DocumentsEditor,
+  PendingAttachment,
+  normalizeDocumentsChecklist,
+} from './DocumentsEditor';
 import { PrintActionBar } from './forms/PrintActionBar';
 import { AR } from '../strings/ar';
 
@@ -57,15 +59,6 @@ interface NewHiringScreenProps {
   isReadOnly: boolean;
   onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
   onOpenPersonProfile: (personId: string) => void;
-}
-
-interface PendingAttachment {
-  id: string;
-  fileName: string;
-  dataUrl: string;
-  sizeBytes: number;
-  width: number;
-  height: number;
 }
 
 interface FieldErrors {
@@ -123,16 +116,10 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [rehireExceptionNote, setRehireExceptionNote] = useState('');
 
   const [checklist, setChecklist] = useState<DocumentChecklistItem[]>(() =>
-    db.settings.documentItems.map((label, idx) => ({
-      key: `doc_${idx}`,
-      label,
-      status: 'ناقص',
-      note: '',
-    }))
+    normalizeDocumentsChecklist(db.settings.documentItems)
   );
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [isCompressing, setIsCompressing] = useState(false);
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSaving, setIsSaving] = useState(false);
@@ -171,14 +158,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   }, [db.applications, matchedPerson]);
 
   const resetChecklist = () => {
-    setChecklist(
-      db.settings.documentItems.map((label, idx) => ({
-        key: `doc_${idx}`,
-        label,
-        status: 'ناقص',
-        note: '',
-      }))
-    );
+    setChecklist(normalizeDocumentsChecklist(db.settings.documentItems));
   };
 
   const derivedEgyptianGender = useMemo(() => {
@@ -263,7 +243,6 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     setRehireExceptionNote('');
     resetChecklist();
     setPendingAttachments([]);
-    setAttachmentError(null);
     setErrors({});
     setSavedSuccessInfo(null);
   };
@@ -316,7 +295,6 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     setRehireExceptionNote('');
     resetChecklist();
     setPendingAttachments([]);
-    setAttachmentError(null);
 
     if (found) {
       setMatchedPerson(found);
@@ -374,37 +352,6 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       setUpdateExistingContact(true);
     }
     setCategory('');
-  };
-
-  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
-    setAttachmentError(null);
-    setIsCompressing(true);
-
-    try {
-      const results: PendingAttachment[] = [];
-      for (const file of Array.from(files)) {
-        const compressed = await compressImageToJpeg(file);
-        results.push({
-          id: generateId(),
-          fileName: compressed.fileName,
-          dataUrl: compressed.dataUrl,
-          sizeBytes: compressed.sizeBytes,
-          width: compressed.width,
-          height: compressed.height,
-        });
-      }
-      setPendingAttachments((prev) => [...prev, ...results]);
-    } catch (err) {
-      setAttachmentError(
-        err instanceof Error ? err.message : AR.hiring.errors.imageCompressFallback
-      );
-    } finally {
-      setIsCompressing(false);
-      e.target.value = '';
-    }
   };
 
   const handleSaveApplication = async (e: React.FormEvent) => {
@@ -657,7 +604,10 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         rehireExceptionNote: matchedPerson?.isBannedFromRehire
           ? rehireExceptionNote.trim()
           : undefined,
-        documentsChecklist: checklist.map((item) => ({
+        documentsChecklist: normalizeDocumentsChecklist(
+          db.settings.documentItems,
+          checklist
+        ).map((item) => ({
           ...item,
           note: item.note.trim(),
         })),
@@ -1691,169 +1641,25 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
             </div>
           </section>
 
-          {/* Documents Checklist & Attachments */}
-          <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3.5">
-            <div className="pb-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  {AR.hiring.docsSectionTitle}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {AR.hiring.docsCompressionHint}
-                </p>
-              </div>
-              <div className="text-xs font-semibold tabular-nums px-2.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-700">
-                {AR.hiring.docsPresentCountLabel}{' '}
-                {checklist.filter((c) => c.status === 'موجود').length} /{' '}
-                {checklist.length}
-              </div>
-            </div>
-
-            <div className="overflow-x-auto border border-slate-200 rounded">
-              <table className="w-full text-xs text-right">
-                <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
-                  <tr>
-                    <th className="px-3 py-2 font-semibold w-1/3">
-                      {AR.hiring.docsTableColDoc}
-                    </th>
-                    <th className="px-3 py-2 font-semibold w-40">
-                      {AR.hiring.docsTableColStatus}
-                    </th>
-                    <th className="px-3 py-2 font-semibold">
-                      {AR.hiring.docsTableColNote}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {checklist.map((item, idx) => (
-                    <tr key={item.key} className="hover:bg-slate-50">
-                      <td className="px-3 py-1.5 font-medium text-slate-800">
-                        {item.label}
-                      </td>
-                      <td className="px-3 py-1.5">
-                        <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = [...checklist];
-                              next[idx] = { ...item, status: 'موجود' };
-                              setChecklist(next);
-                            }}
-                            className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors ${
-                              item.status === 'موجود'
-                                ? 'bg-emerald-600 text-white'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {AR.hiring.docStatusPresent}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = [...checklist];
-                              next[idx] = { ...item, status: 'ناقص' };
-                              setChecklist(next);
-                            }}
-                            className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors ${
-                              item.status === 'ناقص'
-                                ? 'bg-amber-600 text-white'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {AR.hiring.docStatusMissing}
-                          </button>
-                        </div>
-                      </td>
-                      <td className="px-3 py-1.5">
-                        <input
-                          type="text"
-                          value={item.note}
-                          onChange={(e) => {
-                            const next = [...checklist];
-                            next[idx] = { ...item, note: e.target.value };
-                            setChecklist(next);
-                          }}
-                          placeholder={AR.hiring.docNotePlaceholder}
-                          className="w-full px-2.5 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:border-[#14476B]"
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-[#14476B] bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 cursor-pointer transition-colors">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>
-                    {isCompressing
-                      ? AR.hiring.compressingImagesButton
-                      : AR.hiring.attachImagesButton}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    disabled={isCompressing || isReadOnly}
-                    onChange={handleFilesSelected}
-                    className="hidden"
-                  />
-                </label>
-                {pendingAttachments.length > 0 && (
-                  <span className="text-xs text-slate-600 tabular-nums">
-                    {AR.hiring.attachedCountLabel} {pendingAttachments.length}
-                  </span>
-                )}
-              </div>
-
-              {attachmentError && (
-                <p className="text-xs font-medium text-red-700">{attachmentError}</p>
-              )}
-
-              {pendingAttachments.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
-                  {pendingAttachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="border border-slate-200 rounded overflow-hidden bg-slate-50"
-                    >
-                      <div className="aspect-[4/3] bg-slate-100 overflow-hidden">
-                        <img
-                          src={att.dataUrl}
-                          alt={att.fileName}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div className="p-1.5 flex items-center justify-between gap-1.5 text-[11px]">
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-slate-800">
-                            {att.fileName}
-                          </div>
-                          <div className="text-slate-500 tabular-nums">
-                            {Math.round(att.sizeBytes / 1024)} {AR.hiring.kbUnit} · {att.width}×{att.height}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPendingAttachments((prev) =>
-                              prev.filter((item) => item.id !== att.id)
-                            )
-                          }
-                          className="p-1 text-slate-400 hover:text-red-700 transition-colors shrink-0"
-                          title={AR.hiring.removeAttachmentTitle}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
+          {/* Documents Checklist & Attachments (Shared Editor) */}
+          <DocumentsEditor
+            mode="inline-wizard"
+            documentItems={db.settings.documentItems}
+            checklist={checklist}
+            onChecklistChange={setChecklist}
+            pendingAttachments={pendingAttachments}
+            onAddPendingAttachments={(added) =>
+              setPendingAttachments((prev) => [...prev, ...added])
+            }
+            onRemovePendingAttachment={(pendingId) =>
+              setPendingAttachments((prev) =>
+                prev.filter((item) => item.id !== pendingId)
+              )
+            }
+            isReadOnly={isReadOnly}
+            isCompressing={isCompressing}
+            onCompressingChange={setIsCompressing}
+          />
 
           {errors.general && (
             <div className="p-3 bg-red-50 border border-red-300 rounded text-xs font-semibold text-red-800">

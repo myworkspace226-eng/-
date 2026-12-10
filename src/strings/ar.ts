@@ -361,6 +361,18 @@ export const AR = {
     kindConfirmButton: 'تأكيد التعديل',
     kindConfirmHint: 'تأكيد تغيير نوع التعيين وتسجيله في سجل التعديلات؟',
     kindAuditFieldName: 'نوع التعيين',
+    docsEditButton: 'تعديل المسوغات',
+    docsHideButton: 'إخفاء المسوغات',
+    docsSaveButton: 'حفظ تعديل المسوغات',
+    docsSavedNotice: 'تم حفظ تعديلات المسوغات والمرفقات بنجاح.',
+    docsAuditFieldName: 'مسوغات التعيين',
+    docsDeleteConfirmPrefix: 'هل أنت متأكد من حذف المرفق',
+    docsDeleteConfirmButton: 'تأكيد الحذف',
+    docsPreviewTitle: 'معاينة المرفق',
+    docsInvalidImageError:
+      'نوع الملف غير مدعوم. يُقبل فقط صور بصيغة JPG أو PNG أو WebP.',
+    docsMaxSizeError: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (15 ميجابايت).',
+    docsReadOnlyNotice: 'وضع الاطلاع فقط — تعديل المسوغات والمرفقات معطّل.',
   },
 
   people: {
@@ -951,7 +963,7 @@ export const AR = {
   },
 
   forms: {
-    versionLabel: '1.7.2',
+    versionLabel: '1.7.3',
     currencyWord: 'جنيه مصري',
     phonePrefix: 'هاتف:',
     continuationBadge: 'تابع',
