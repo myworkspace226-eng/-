@@ -7,7 +7,7 @@ export type ApplicationStatus =
   | 'مرفوض'
   | 'لم يحضر';
 
-export type DocumentCheckStatus = 'موجود' | 'ناقص';
+export type DocumentCheckStatus = 'موجود' | 'ناقص' | 'غير منطبق';
 
 export type ExitReason =
   | 'استقالة'
@@ -18,7 +18,7 @@ export type ExitReason =
 
 export type GenderType = 'ذكر' | 'أنثى';
 export type MaritalStatusType = 'أعزب' | 'متزوج' | 'مطلق' | 'أرمل';
-export type ReligionType = 'مسلم' | 'مسيحي' | 'أخرى';
+export type ReligionType = 'مسلم' | 'مسلمة' | 'مسيحي' | 'مسيحية' | 'أخرى';
 export type MilitaryStatusType =
   | 'أدى الخدمة'
   | 'معاف'
@@ -219,6 +219,7 @@ export interface AppSettings {
   stations: string[];
   exitReasons: string[];
   documentItems: string[];
+  maleOnlyDocLabels?: string[];
   dataFolderPath: string;
   autoBackupEnabled: boolean;
   autoBackupFolderPath: string;

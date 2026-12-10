@@ -146,6 +146,7 @@ export const AR = {
     religionLabel: 'الديانة',
     religionSelectDefault: '-- اختر الديانة --',
     religionOptions: ['مسلم', 'مسيحي', 'أخرى'] as const,
+    religionOptionsFemale: ['مسلمة', 'مسيحية', 'أخرى'] as const,
     militaryStatusLabel: 'الموقف من التجنيد',
     militaryStatusSelectDefault: '-- اختر الموقف من التجنيد --',
     militaryStatusOptions: [
@@ -199,6 +200,7 @@ export const AR = {
     docsTableColNote: 'ملاحظة',
     docStatusPresent: 'موجود',
     docStatusMissing: 'ناقص',
+    docStatusNotApplicableFemale: 'غير منطبق — إناث',
     docNotePlaceholder: 'ملاحظة...',
     attachImagesButton: 'إرفاق صور مستندات',
     compressingImagesButton: 'جاري تجهيز الصور...',
@@ -710,6 +712,12 @@ export const AR = {
     rehireGapError: 'يرجى إدخال عدد شهور صحيح (يُقصّ تلقائيًا بين 1 و24).',
     rehireGapAuditLabel: 'إعدادات قاعدة الانقطاع',
     rehireGapAuditField: 'مدة الانقطاع للعودة (شهور)',
+    maleOnlyDocsTitle: 'بنود مسوغات التعيين (تحديد البنود الخاصة بالذكور فقط)',
+    maleOnlyDocsHint:
+      'البنود المحددة هنا تُقفل تلقائيًا وتُعرض كـ«غير منطبق — إناث» عند قيد متقدمة أنثى ولا تُحسب ضمن المسوغات الناقصة.',
+    maleOnlyDocCheckboxLabel: 'للذكور فقط',
+    maleOnlyDocsEmptyList: 'لا توجد بنود مسوغات معرّفة حاليًا.',
+    maleOnlyDocsSavedNotice: 'تم تحديث قائمة البنود الخاصة بالذكور فقط.',
   },
 
   dataControl: {
@@ -963,7 +971,7 @@ export const AR = {
   },
 
   forms: {
-    versionLabel: '1.7.3',
+    versionLabel: '1.7.4',
     currencyWord: 'جنيه مصري',
     phonePrefix: 'هاتف:',
     continuationBadge: 'تابع',

@@ -311,3 +311,73 @@ export function pickGendered(key: GenderedStringKey, gender?: string): string {
   return gender === 'أنثى' ? entry.female : entry.male;
 }
 
+const RELIGION_MALE_TO_FEMALE: Record<string, string> = {
+  مسلم: 'مسلمة',
+  مسيحي: 'مسيحية',
+};
+
+const RELIGION_FEMALE_TO_MALE: Record<string, string> = {
+  مسلمة: 'مسلم',
+  مسيحية: 'مسيحي',
+};
+
+const DEFAULT_MALE_ONLY_DOC_FALLBACK = ['الموقف من التجنيد (للذكور)'] as const;
+
+export function resolveReligionOptions(gender?: string): readonly string[] {
+  if (gender === 'أنثى') {
+    return AR.hiring.religionOptionsFemale;
+  }
+  return AR.hiring.religionOptions;
+}
+
+export function normalizeReligionForGender(
+  value?: string | null,
+  gender?: string
+): string {
+  const cleaned = typeof value === 'string' ? value.trim() : '';
+  if (!cleaned) return '';
+  if (gender === 'أنثى') {
+    return RELIGION_MALE_TO_FEMALE[cleaned] ?? cleaned;
+  }
+  if (gender === 'ذكر') {
+    return RELIGION_FEMALE_TO_MALE[cleaned] ?? cleaned;
+  }
+  return cleaned;
+}
+
+export function religionBase(value?: string | null): string {
+  const cleaned = typeof value === 'string' ? value.trim() : '';
+  if (!cleaned) return '';
+  return RELIGION_FEMALE_TO_MALE[cleaned] ?? cleaned;
+}
+
+export function isMaleOnlyDoc(
+  label: string,
+  settings?: { maleOnlyDocLabels?: readonly string[] } | readonly string[] | null
+): boolean {
+  const cleanedLabel = String(label || '').trim();
+  if (!cleanedLabel) return false;
+  const rawList = Array.isArray(settings)
+    ? settings
+    : settings && typeof settings === 'object' && 'maleOnlyDocLabels' in settings
+      ? settings.maleOnlyDocLabels
+      : undefined;
+  const labels =
+    rawList !== undefined ? rawList : DEFAULT_MALE_ONLY_DOC_FALLBACK;
+  return labels.some((entry) => String(entry || '').trim() === cleanedLabel);
+}
+
+export function applicableDocumentItems<T extends string | { label: string }>(
+  items: readonly T[],
+  gender?: string,
+  settings?: { maleOnlyDocLabels?: readonly string[] } | readonly string[] | null
+): T[] {
+  if (gender !== 'أنثى') {
+    return [...items];
+  }
+  return items.filter((item) => {
+    const label = typeof item === 'string' ? item : item.label;
+    return !isMaleOnlyDoc(label, settings);
+  });
+}
+

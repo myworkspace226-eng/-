@@ -99,7 +99,26 @@ const EGYPT_GOVERNORATES = {
 
 const VALID_GENDERS = new Set(['ذكر', 'أنثى']);
 const VALID_CATEGORIES = new Set(['عامل', 'موظف']);
-const VALID_RELIGIONS = new Set(['مسلم', 'مسيحي', 'أخرى']);
+const VALID_RELIGIONS = new Set(['مسلم', 'مسلمة', 'مسيحي', 'مسيحية', 'أخرى']);
+const RELIGION_MALE_TO_FEMALE = {
+  مسلم: 'مسلمة',
+  مسيحي: 'مسيحية',
+};
+const RELIGION_FEMALE_TO_MALE = {
+  مسلمة: 'مسلم',
+  مسيحية: 'مسيحي',
+};
+function normalizeReligionForGender(value, gender) {
+  const cleaned = typeof value === 'string' ? value.trim() : '';
+  if (!cleaned) return '';
+  if (gender === 'أنثى') {
+    return RELIGION_MALE_TO_FEMALE[cleaned] || cleaned;
+  }
+  if (gender === 'ذكر') {
+    return RELIGION_FEMALE_TO_MALE[cleaned] || cleaned;
+  }
+  return cleaned;
+}
 const VALID_MARITAL = new Set([
   'أعزب',
   'متزوج',
@@ -738,10 +757,10 @@ function parseAndValidateExcelBuffer(buffer, db, referenceDate = getTodayISO()) 
     if (rawReligionInput) {
       if (!VALID_RELIGIONS.has(rawReligionInput)) {
         errors.push(
-          `قيمة الديانة غير صالحة (${rawReligionInput})؛ المتاح: مسلم / مسيحي / أخرى.`
+          `قيمة الديانة غير صالحة (${rawReligionInput})؛ المتاح: مسلم / مسلمة / مسيحي / مسيحية / أخرى.`
         );
       } else {
-        religion = rawReligionInput;
+        religion = normalizeReligionForGender(rawReligionInput, gender);
       }
     }
 

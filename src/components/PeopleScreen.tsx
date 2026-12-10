@@ -32,13 +32,18 @@ import {
   ReligionType,
 } from '../types/hr';
 import {
+  applicableDocumentItems,
   formatIdentityDisplay,
   generateId,
   getTodayISO,
+  isMaleOnlyDoc,
   normalizeMaritalForGender,
+  normalizeReligionForGender,
   parseEgyptianNationalId,
   pickGendered,
+  religionBase,
   resolveMaritalOptions,
+  resolveReligionOptions,
   validateNationalId,
   validatePassport,
   validatePhone,
@@ -229,7 +234,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
 
         const personGender = resolvePersonGender(person);
         if (genderFilter !== 'all' && personGender !== genderFilter) return false;
-        if (religionFilter !== 'all' && person.religion !== religionFilter) return false;
+        if (
+          religionFilter !== 'all' &&
+          religionBase(person.religion) !== religionBase(religionFilter)
+        ) {
+          return false;
+        }
         if (
           categoryFilter !== 'all' &&
           !personApps.some((a) => a.category === categoryFilter)
@@ -333,16 +343,33 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     [editEffectiveGender]
   );
 
+  const editReligionOptions = useMemo(
+    () => resolveReligionOptions(editEffectiveGender),
+    [editEffectiveGender]
+  );
+
   useEffect(() => {
     if (editingPerson && editEffectiveGender) {
       setEditForm((prev) => {
-        const normalized = normalizeMaritalForGender(
+        const normalizedMarital = normalizeMaritalForGender(
           prev.maritalStatus,
           editEffectiveGender
         );
-        return normalized === prev.maritalStatus
-          ? prev
-          : { ...prev, maritalStatus: normalized };
+        const normalizedReligion = normalizeReligionForGender(
+          prev.religion,
+          editEffectiveGender
+        ) as ReligionType | '';
+        if (
+          normalizedMarital === prev.maritalStatus &&
+          normalizedReligion === prev.religion
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          maritalStatus: normalizedMarital,
+          religion: normalizedReligion,
+        };
       });
     }
   }, [editingPerson, editEffectiveGender]);
@@ -377,7 +404,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         person.maritalStatus,
         initialGender || undefined
       ),
-      religion: person.religion || '',
+      religion: normalizeReligionForGender(
+        person.religion,
+        initialGender || undefined
+      ) as ReligionType | '',
       militaryStatus:
         person.militaryStatus && person.militaryStatus !== AR.hiring.militaryNotRequiredValue
           ? person.militaryStatus
@@ -525,7 +555,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                 editForm.maritalStatus,
                 nextGender
               ) || undefined) as MaritalStatusType | undefined,
-              religion: editForm.religion || undefined,
+              religion: (normalizeReligionForGender(
+                editForm.religion,
+                nextGender
+              ) || undefined) as ReligionType | undefined,
               militaryStatus: nextMilitary,
               lastSalary: nextLastSalary,
               notes: editForm.notes.trim(),
@@ -628,10 +661,41 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     setPreviewImage({ fileName, dataUrl });
   };
 
+  const quickEffectiveGender: GenderType | undefined = quickCompleteTarget
+    ? quickCompleteTarget.person.nationalityType === 'egyptian'
+      ? deriveGenderFromEgyptianId(quickForm.nationalId) ||
+        quickForm.gender ||
+        resolvePersonGender(quickCompleteTarget.person) ||
+        undefined
+      : quickForm.gender ||
+        resolvePersonGender(quickCompleteTarget.person) ||
+        undefined
+    : undefined;
+
+  const quickReligionOptions = useMemo(
+    () => resolveReligionOptions(quickEffectiveGender),
+    [quickEffectiveGender]
+  );
+
+  useEffect(() => {
+    if (quickCompleteTarget && quickEffectiveGender) {
+      setQuickForm((prev) => {
+        const normalized = normalizeReligionForGender(
+          prev.religion,
+          quickEffectiveGender
+        ) as ReligionType | '';
+        return normalized === prev.religion
+          ? prev
+          : { ...prev, religion: normalized };
+      });
+    }
+  }, [quickCompleteTarget, quickEffectiveGender]);
+
   const openQuickCompleteModal = (person: PersonRecord, missing: PersonMissingInfo) => {
     const targetPeriod = missing.targetPeriodId
       ? db.employmentPeriods.find((p) => p.id === missing.targetPeriodId)
       : undefined;
+    const personGender = resolvePersonGender(person) || undefined;
     setQuickForm({
       nationalId: person.nationalId || '',
       passportNumber: person.passportNumber || '',
@@ -639,8 +703,11 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
       phone: person.phone || '',
       address: person.address || '',
       station: person.station || '',
-      gender: resolvePersonGender(person) || '',
-      religion: person.religion || '',
+      gender: personGender || '',
+      religion: normalizeReligionForGender(
+        person.religion,
+        personGender
+      ) as ReligionType | '',
       actualStartDate: targetPeriod?.startDateUnknown
         ? ''
         : targetPeriod?.actualStartDate || '',
@@ -897,7 +964,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
             <div>
               <div className="text-slate-500">{AR.people.profile.religionLabel}</div>
               <div className="font-semibold text-slate-900 mt-0.5">
-                {selectedPerson.religion || AR.common.dash}
+                {normalizeReligionForGender(
+                  selectedPerson.religion,
+                  selectedPersonGender
+                ) || AR.common.dash}
               </div>
             </div>
             <div>
@@ -1046,7 +1116,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
           ) : (
             <div className="divide-y divide-slate-200 border border-slate-200 rounded">
               {selectedPersonApps.map((app) => {
-                const presentCount = app.documentsChecklist.filter(
+                const applicableDocs = applicableDocumentItems(
+                  app.documentsChecklist,
+                  selectedPersonGender,
+                  db.settings
+                ).filter((d) => d.status !== 'غير منطبق');
+                const presentCount = applicableDocs.filter(
                   (d) => d.status === 'موجود'
                 ).length;
                 const isExpanded = expandedChecklistAppId === app.id;
@@ -1105,7 +1180,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                         >
                           {isExpanded
                             ? AR.people.profile.toggleDocsHide
-                            : `${AR.people.profile.toggleDocsShowPrefix} (${presentCount}/${app.documentsChecklist.length}) · ${AR.people.profile.toggleAttachmentsPrefix} (${app.attachments.length})`}
+                            : `${AR.people.profile.toggleDocsShowPrefix} (${presentCount}/${applicableDocs.length}) · ${AR.people.profile.toggleAttachmentsPrefix} (${app.attachments.length})`}
                         </button>
                       </div>
                     </div>
@@ -1193,24 +1268,48 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                     {isExpanded && (
                       <div className="pt-2 border-t border-slate-100 space-y-2.5">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-xs">
-                          {app.documentsChecklist.map((doc) => (
-                            <div
-                              key={doc.key}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200 rounded"
-                            >
-                              <span className="text-slate-800 truncate">{doc.label}</span>
-                              <span
-                                className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border shrink-0 ${
-                                  doc.status === 'موجود'
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                          {app.documentsChecklist.map((doc) => {
+                            const isFemaleNotApplicable =
+                              (selectedPersonGender === 'أنثى' &&
+                                isMaleOnlyDoc(doc.label, db.settings)) ||
+                              doc.status === 'غير منطبق';
+                            return (
+                              <div
+                                key={doc.key}
+                                className={`flex items-center justify-between gap-2 px-2.5 py-1 border rounded ${
+                                  isFemaleNotApplicable
+                                    ? 'bg-slate-100 border-slate-200 text-slate-500'
+                                    : 'bg-slate-50 border-slate-200'
                                 }`}
                               >
-                                {doc.status}
-                                {doc.note ? ` (${doc.note})` : ''}
-                              </span>
-                            </div>
-                          ))}
+                                <span
+                                  className={`truncate ${
+                                    isFemaleNotApplicable
+                                      ? 'text-slate-500'
+                                      : 'text-slate-800'
+                                  }`}
+                                >
+                                  {doc.label}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border shrink-0 ${
+                                    isFemaleNotApplicable
+                                      ? 'bg-slate-200 text-slate-600 border-slate-300'
+                                      : doc.status === 'موجود'
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {isFemaleNotApplicable
+                                    ? AR.hiring.docStatusNotApplicableFemale
+                                    : doc.status}
+                                  {!isFemaleNotApplicable && doc.note
+                                    ? ` (${doc.note})`
+                                    : ''}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
 
                         {app.attachments.length > 0 && (
@@ -1504,7 +1603,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                     >
                       <option value="">{AR.hiring.religionSelectDefault}</option>
-                      {AR.hiring.religionOptions.map((r) => (
+                      {editReligionOptions.map((r) => (
                         <option key={r} value={r}>
                           {r}
                         </option>
@@ -1966,7 +2065,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                         >
                           <option value="">{AR.hiring.religionSelectDefault}</option>
-                          {AR.hiring.religionOptions.map((r) => (
+                          {quickReligionOptions.map((r) => (
                             <option key={r} value={r}>
                               {r}
                             </option>

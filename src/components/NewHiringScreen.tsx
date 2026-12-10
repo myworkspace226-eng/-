@@ -31,9 +31,11 @@ import {
   generateNextApplicationNumber,
   getTodayISO,
   normalizeMaritalForGender,
+  normalizeReligionForGender,
   parseEgyptianNationalId,
   pickGendered,
   resolveMaritalOptions,
+  resolveReligionOptions,
   validateNationalId,
   validatePassport,
   validatePhone,
@@ -176,6 +178,11 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     [effectiveGender]
   );
 
+  const religionOptions = useMemo(
+    () => resolveReligionOptions(effectiveGender),
+    [effectiveGender]
+  );
+
   const inferredKindInfo = useMemo(
     () =>
       inferApplicationKind(db, {
@@ -206,8 +213,20 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   useEffect(() => {
     if (effectiveGender) {
       setMaritalStatus((prev) => normalizeMaritalForGender(prev, effectiveGender));
+      setReligion(
+        (prev) => normalizeReligionForGender(prev, effectiveGender) as ReligionType | ''
+      );
     }
   }, [effectiveGender]);
+
+  useEffect(() => {
+    setChecklist((prev) =>
+      normalizeDocumentsChecklist(db.settings.documentItems, prev, {
+        gender: effectiveGender,
+        maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
+      })
+    );
+  }, [effectiveGender, db.settings.documentItems, db.settings.maleOnlyDocLabels]);
 
   const showMilitaryField =
     nationalityType === 'egyptian' && effectiveGender === 'ذكر';
@@ -319,7 +338,9 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
           : found.gender;
       setGender(foundGender || '');
       setMaritalStatus(normalizeMaritalForGender(found.maritalStatus, foundGender));
-      setReligion(found.religion || '');
+      setReligion(
+        normalizeReligionForGender(found.religion, foundGender) as ReligionType | ''
+      );
       setMilitaryStatus(
         found.militaryStatus && found.militaryStatus !== AR.hiring.militaryNotRequiredValue
           ? found.militaryStatus
@@ -475,6 +496,10 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         maritalStatus,
         resolvedGenderForSave || matchedPerson?.gender
       );
+      const normalizedReligionForSave = normalizeReligionForGender(
+        religion,
+        resolvedGenderForSave || matchedPerson?.gender
+      );
 
       if (!matchedPerson) {
         personId = generateId();
@@ -495,7 +520,9 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
           maritalStatus: (normalizedMaritalForSave || undefined) as
             | MaritalStatusType
             | undefined,
-          religion: religion || undefined,
+          religion: (normalizedReligionForSave || undefined) as
+            | ReligionType
+            | undefined,
           militaryStatus:
             nationalityType === 'egyptian' && resolvedGenderForSave === 'ذكر'
               ? militaryStatus || undefined
@@ -559,7 +586,9 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
               maritalStatus: (normalizedMaritalForSave || undefined) as
                 | MaritalStatusType
                 | undefined,
-              religion: religion || undefined,
+              religion: (normalizedReligionForSave || undefined) as
+                | ReligionType
+                | undefined,
               militaryStatus:
                 nationalityType === 'egyptian' && resolvedGenderForSave === 'ذكر'
                   ? militaryStatus || undefined
@@ -606,7 +635,11 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
           : undefined,
         documentsChecklist: normalizeDocumentsChecklist(
           db.settings.documentItems,
-          checklist
+          checklist,
+          {
+            gender: resolvedGenderForSave || matchedPerson?.gender,
+            maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
+          }
         ).map((item) => ({
           ...item,
           note: item.note.trim(),
@@ -1383,7 +1416,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
                 >
                   <option value="">{AR.hiring.religionSelectDefault}</option>
-                  {AR.hiring.religionOptions.map((r) => (
+                  {religionOptions.map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -1647,6 +1680,8 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
             documentItems={db.settings.documentItems}
             checklist={checklist}
             onChecklistChange={setChecklist}
+            gender={effectiveGender || ''}
+            maleOnlyDocLabels={db.settings.maleOnlyDocLabels}
             pendingAttachments={pendingAttachments}
             onAddPendingAttachments={(added) =>
               setPendingAttachments((prev) => [...prev, ...added])

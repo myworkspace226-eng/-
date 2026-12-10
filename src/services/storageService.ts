@@ -311,6 +311,25 @@ export function sanitizeCustomValues(input?: unknown): Record<string, string> {
 }
 
 export const DEFAULT_REHIRE_GAP_MONTHS = 6;
+export const DEFAULT_MALE_ONLY_DOC_LABELS: readonly string[] = [
+  'الموقف من التجنيد (للذكور)',
+];
+
+export function sanitizeMaleOnlyDocLabels(input?: unknown): string[] {
+  if (!Array.isArray(input)) {
+    return [...DEFAULT_MALE_ONLY_DOC_LABELS];
+  }
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const item of input) {
+    const trimmed = typeof item === 'string' ? item.trim() : '';
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      clean.push(trimmed);
+    }
+  }
+  return clean;
+}
 
 export function sanitizeRehireGapMonths(value: unknown): number {
   const num =
@@ -326,6 +345,7 @@ export function sanitizeRehireGapMonths(value: unknown): number {
 function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
   const customSections = sanitizePrintSections(db.settings?.customSections);
   const rehireGapMonths = sanitizeRehireGapMonths(db.settings?.rehireGapMonths);
+  const maleOnlyDocLabels = sanitizeMaleOnlyDocLabels(db.settings?.maleOnlyDocLabels);
   const applications = Array.isArray(db.applications)
     ? db.applications.map((app) =>
         app.customValues !== undefined
@@ -343,6 +363,7 @@ function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
     settings: {
       ...db.settings,
       rehireGapMonths,
+      maleOnlyDocLabels,
       customSections,
     },
   };
@@ -457,6 +478,7 @@ export function createInitialDatabase(
         'عدد 4 صور شخصية',
         'استمارة 111 / الكشف الطبي',
       ],
+      maleOnlyDocLabels: [...DEFAULT_MALE_ONLY_DOC_LABELS],
       dataFolderPath,
       autoBackupEnabled: false,
       autoBackupFolderPath: '',

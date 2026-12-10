@@ -24,7 +24,9 @@ import {
   findPersonByIdentity,
   generateId,
   getTodayISO,
+  normalizeReligionForGender,
   parseEgyptianNationalId,
+  religionBase,
   validatePassport,
   validatePhone,
 } from '../utils/validation';
@@ -1229,7 +1231,7 @@ export function computeReportsData(
   }): boolean => {
     const person = input.person;
     if (query.religion !== 'all') {
-      if ((person?.religion || '') !== query.religion) return false;
+      if (religionBase(person?.religion) !== religionBase(query.religion)) return false;
     }
     if (query.gender !== 'all') {
       if (deriveGenderSimple(person) !== query.gender) return false;
@@ -1315,7 +1317,7 @@ export function computeReportsData(
     const category = linkedApp?.category || '';
     const station = linkedApp?.stationAtApplication || person?.station || '';
     const gender = deriveGenderSimple(person);
-    const religion = person?.religion || '';
+    const religion = normalizeReligionForGender(person?.religion, gender);
 
     if (
       !matchesDemographicFilters({
@@ -1402,7 +1404,7 @@ export function computeReportsData(
       jobTitle,
       category,
       station,
-      religion: person?.religion || '',
+      religion: normalizeReligionForGender(person?.religion, deriveGenderSimple(person)),
       gender: deriveGenderSimple(person),
     });
   }
@@ -1562,7 +1564,7 @@ export function computeReportsData(
       latestStartDate: latestPeriod.actualStartDate || '',
       department,
       station,
-      religion: person.religion || '',
+      religion: normalizeReligionForGender(person.religion, deriveGenderSimple(person)),
       gender: deriveGenderSimple(person),
     });
   }
@@ -1637,10 +1639,10 @@ export function computeReportsData(
     )
   );
 
-  // Report و: Period hires grouped by religion
+  // Report و: Period hires grouped by religion (normalized base)
   const religionBuckets = new Map<string, NewHireReportRow[]>();
   for (const hire of newHires) {
-    const key = hire.religion || 'غير محدد';
+    const key = religionBase(hire.religion) || 'غير محدد';
     const list = religionBuckets.get(key) || [];
     list.push(hire);
     religionBuckets.set(key, list);
@@ -1916,12 +1918,15 @@ export function applyQuickCompletePerson(
     input.station !== undefined && input.station.trim()
       ? input.station.trim()
       : person.station;
-  const nextReligion = input.religion || person.religion;
-
   const effectiveGender =
     person.nationalityType === 'egyptian'
       ? deriveGenderFromEgyptianId(nextNationalId) || nextGender
       : nextGender;
+
+  const rawNextReligion = input.religion || person.religion;
+  const nextReligion = (
+    normalizeReligionForGender(rawNextReligion, effectiveGender) || undefined
+  ) as ReligionType | undefined;
 
   const nextMilitary: MilitaryStatusType | undefined = isMilitaryRequired({
     nationalityType: person.nationalityType,
@@ -2056,7 +2061,12 @@ export function computeMissingFilesReport(
     const gender = deriveGenderSimple(person);
     const isReturning = personPeriods.length >= 2;
 
-    if (query.religion !== 'all' && (person.religion || '') !== query.religion) continue;
+    if (
+      query.religion !== 'all' &&
+      religionBase(person.religion) !== religionBase(query.religion)
+    ) {
+      continue;
+    }
     if (query.gender !== 'all' && gender !== query.gender) continue;
     if (query.category !== 'all' && category !== query.category) continue;
     if (query.department !== 'all' && department !== query.department) continue;

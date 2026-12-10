@@ -13,10 +13,15 @@ import {
   AttachmentRecord,
   AuditLogRecord,
   DocumentChecklistItem,
+  GenderType,
   PrintexDatabase,
 } from '../types/hr';
 import { compressImageToJpeg } from '../utils/imageCompression';
-import { generateId } from '../utils/validation';
+import {
+  applicableDocumentItems,
+  generateId,
+  isMaleOnlyDoc,
+} from '../utils/validation';
 import { storageService } from '../services/storageService';
 import { AR } from '../strings/ar';
 
@@ -74,11 +79,22 @@ export function validateAttachmentImageFile(
   return null;
 }
 
+export interface NormalizeChecklistOptions {
+  gender?: GenderType | string;
+  maleOnlyDocLabels?: readonly string[];
+}
+
 export function normalizeDocumentsChecklist(
   documentItems: readonly string[],
-  rawChecklist?: readonly DocumentChecklistItem[] | null
+  rawChecklist?: readonly DocumentChecklistItem[] | null,
+  options?: NormalizeChecklistOptions
 ): DocumentChecklistItem[] {
   const sourceList = Array.isArray(rawChecklist) ? rawChecklist : [];
+  const gender = options?.gender;
+  const maleOnlySettings =
+    options?.maleOnlyDocLabels !== undefined
+      ? { maleOnlyDocLabels: options.maleOnlyDocLabels }
+      : undefined;
 
   return documentItems.map((rawLabel, idx) => {
     const label = String(rawLabel || '').trim();
@@ -98,8 +114,18 @@ export function normalizeDocumentsChecklist(
         : undefined;
 
     const matched = matchedByLabel || matchedByKey;
-    const status: DocumentChecklistItem['status'] =
-      matched?.status === 'موجود' ? 'موجود' : 'ناقص';
+    const isFemaleMaleOnly =
+      gender === 'أنثى' && isMaleOnlyDoc(label, maleOnlySettings);
+
+    let status: DocumentChecklistItem['status'];
+    if (isFemaleMaleOnly) {
+      status = 'غير منطبق';
+    } else if (!gender && matched?.status === 'غير منطبق') {
+      status = 'غير منطبق';
+    } else {
+      status = matched?.status === 'موجود' ? 'موجود' : 'ناقص';
+    }
+
     const note =
       typeof matched?.note === 'string' ? matched.note.slice(0, 200) : '';
 
@@ -125,7 +151,12 @@ export function summarizeDocumentsChanges(
     const oldItem = oldChecklist.find(
       (o) => o.key === nextItem.key || o.label === nextItem.label
     );
-    const oldStatus = oldItem?.status === 'موجود' ? 'موجود' : 'ناقص';
+    const oldStatus: DocumentChecklistItem['status'] =
+      oldItem?.status === 'موجود'
+        ? 'موجود'
+        : oldItem?.status === 'غير منطبق'
+          ? 'غير منطبق'
+          : 'ناقص';
     const oldNote = (oldItem?.note || '').trim();
     const nextNote = nextItem.note.trim();
 
@@ -149,15 +180,17 @@ export function summarizeDocumentsChanges(
     addedCount > 0 ||
     oldChecklist.length !== nextChecklist.length;
 
-  const oldPresent = oldChecklist.filter((c) => c.status === 'موجود').length;
-  const nextPresent = nextChecklist.filter((c) => c.status === 'موجود').length;
+  const oldApplicable = oldChecklist.filter((c) => c.status !== 'غير منطبق');
+  const nextApplicable = nextChecklist.filter((c) => c.status !== 'غير منطبق');
+  const oldPresent = oldApplicable.filter((c) => c.status === 'موجود').length;
+  const nextPresent = nextApplicable.filter((c) => c.status === 'موجود').length;
 
   const oldParts = [
-    `مستوفى ${oldPresent}/${oldChecklist.length}`,
+    `مستوفى ${oldPresent}/${oldApplicable.length}`,
     `مرفقات ${oldAttachments.length}`,
   ];
   const newParts = [
-    `مستوفى ${nextPresent}/${nextChecklist.length}`,
+    `مستوفى ${nextPresent}/${nextApplicable.length}`,
     `مرفقات ${nextAttachments.length}`,
   ];
 
@@ -229,13 +262,21 @@ export function applyApplicationDocumentsUpdate(
     throw new Error('لم يتم العثور على طلب التوظيف المطلوب.');
   }
 
+  const person = db.people.find((p) => p.id === app.personId);
+  const checklistOptions: NormalizeChecklistOptions = {
+    gender: person?.gender,
+    maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
+  };
+
   const normalizedOldChecklist = normalizeDocumentsChecklist(
     db.settings.documentItems,
-    app.documentsChecklist
+    app.documentsChecklist,
+    checklistOptions
   );
   const normalizedNextChecklist = normalizeDocumentsChecklist(
     db.settings.documentItems,
-    input.checklist
+    input.checklist,
+    checklistOptions
   ).map((item) => ({
     ...item,
     note: item.note.trim(),
@@ -251,7 +292,6 @@ export function applyApplicationDocumentsUpdate(
   );
 
   const now = new Date().toISOString();
-  const person = db.people.find((p) => p.id === app.personId);
   const appLabel = `${person?.fullNameAr || 'متقدم'} (طلب ${app.applicationNumber})`;
 
   const auditEntry: AuditLogRecord | null = summary.changed
@@ -293,6 +333,8 @@ export interface DocumentsEditorProps {
   documentItems: string[];
   checklist: DocumentChecklistItem[];
   onChecklistChange: (nextChecklist: DocumentChecklistItem[]) => void;
+  gender?: GenderType | '';
+  maleOnlyDocLabels?: readonly string[];
   existingAttachments?: AttachmentRecord[];
   markedForDeleteIds?: string[];
   onToggleDeleteExistingAttachment?: (attachmentId: string) => void;
@@ -317,6 +359,8 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
   documentItems,
   checklist,
   onChecklistChange,
+  gender = '',
+  maleOnlyDocLabels,
   existingAttachments = [],
   markedForDeleteIds = [],
   onToggleDeleteExistingAttachment,
@@ -356,9 +400,31 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
     onCompressingChange?.(busy);
   };
 
+  const maleOnlySettings = useMemo(
+    () =>
+      maleOnlyDocLabels !== undefined
+        ? { maleOnlyDocLabels }
+        : undefined,
+    [maleOnlyDocLabels]
+  );
+
   const normalizedChecklist = useMemo(
-    () => normalizeDocumentsChecklist(documentItems, checklist),
-    [documentItems, checklist]
+    () =>
+      normalizeDocumentsChecklist(documentItems, checklist, {
+        gender,
+        maleOnlyDocLabels,
+      }),
+    [documentItems, checklist, gender, maleOnlyDocLabels]
+  );
+
+  const applicableChecklist = useMemo(
+    () =>
+      applicableDocumentItems(
+        normalizedChecklist,
+        gender,
+        maleOnlySettings
+      ).filter((item) => item.status !== 'غير منطبق'),
+    [normalizedChecklist, gender, maleOnlySettings]
   );
 
   const markedDeleteSet = useMemo(
@@ -435,11 +501,17 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
     }
   };
 
+  const isRowLocked = (item: DocumentChecklistItem): boolean =>
+    (gender === 'أنثى' && isMaleOnlyDoc(item.label, maleOnlySettings)) ||
+    item.status === 'غير منطبق';
+
   const handleUpdateItem = (
     idx: number,
     patch: Partial<Pick<DocumentChecklistItem, 'status' | 'note'>>
   ) => {
     if (isReadOnly) return;
+    const current = normalizedChecklist[idx];
+    if (!current || isRowLocked(current)) return;
     const next = normalizedChecklist.map((entry, i) =>
       i === idx ? { ...entry, ...patch } : entry
     );
@@ -469,8 +541,8 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
         <div className="flex items-center gap-2">
           <div className="text-xs font-semibold tabular-nums px-2.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-700">
             {AR.hiring.docsPresentCountLabel}{' '}
-            {normalizedChecklist.filter((c) => c.status === 'موجود').length} /{' '}
-            {normalizedChecklist.length}
+            {applicableChecklist.filter((c) => c.status === 'موجود').length} /{' '}
+            {applicableChecklist.length}
           </div>
           {mode === 'standalone-edit' && onCancel && (
             <button
@@ -507,51 +579,95 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {normalizedChecklist.map((item, idx) => (
-              <tr key={item.key} className="hover:bg-slate-50">
-                <td className="px-3 py-1.5 font-medium text-slate-800">
-                  {item.label}
-                </td>
-                <td className="px-3 py-1.5">
-                  <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200">
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={() => handleUpdateItem(idx, { status: 'موجود' })}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors disabled:opacity-60 ${
-                        item.status === 'موجود'
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {AR.hiring.docStatusPresent}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={() => handleUpdateItem(idx, { status: 'ناقص' })}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors disabled:opacity-60 ${
-                        item.status === 'ناقص'
-                          ? 'bg-amber-600 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {AR.hiring.docStatusMissing}
-                    </button>
-                  </div>
-                </td>
-                <td className="px-3 py-1.5">
-                  <input
-                    type="text"
-                    disabled={isReadOnly}
-                    value={item.note}
-                    onChange={(e) => handleUpdateItem(idx, { note: e.target.value })}
-                    placeholder={AR.hiring.docNotePlaceholder}
-                    className="w-full px-2.5 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100 disabled:text-slate-500"
-                  />
-                </td>
-              </tr>
-            ))}
+            {normalizedChecklist.map((item, idx) => {
+              const locked = isRowLocked(item);
+              return (
+                <tr
+                  key={item.key}
+                  className={
+                    locked
+                      ? 'bg-slate-100 text-slate-500'
+                      : 'hover:bg-slate-50'
+                  }
+                >
+                  <td
+                    className={`px-3 py-1.5 font-medium ${
+                      locked ? 'text-slate-500' : 'text-slate-800'
+                    }`}
+                  >
+                    {item.label}
+                  </td>
+                  <td className="px-3 py-1.5">
+                    {locked ? (
+                      <div className="flex flex-col items-start gap-1">
+                        <span className="inline-block px-2 py-0.5 text-[11px] font-semibold rounded border bg-slate-200 text-slate-600 border-slate-300">
+                          {AR.hiring.docStatusNotApplicableFemale}
+                        </span>
+                        <div className="inline-flex p-0.5 bg-slate-200/70 rounded border border-slate-300 opacity-50">
+                          <button
+                            type="button"
+                            disabled
+                            aria-disabled="true"
+                            className="px-2 py-0.5 text-[10px] font-semibold rounded text-slate-500 cursor-not-allowed"
+                          >
+                            {AR.hiring.docStatusPresent}
+                          </button>
+                          <button
+                            type="button"
+                            disabled
+                            aria-disabled="true"
+                            className="px-2 py-0.5 text-[10px] font-semibold rounded text-slate-500 cursor-not-allowed"
+                          >
+                            {AR.hiring.docStatusMissing}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="inline-flex p-0.5 bg-slate-100 rounded border border-slate-200">
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => handleUpdateItem(idx, { status: 'موجود' })}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors disabled:opacity-60 ${
+                            item.status === 'موجود'
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {AR.hiring.docStatusPresent}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => handleUpdateItem(idx, { status: 'ناقص' })}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors disabled:opacity-60 ${
+                            item.status === 'ناقص'
+                              ? 'bg-amber-600 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {AR.hiring.docStatusMissing}
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <input
+                      type="text"
+                      disabled={isReadOnly || locked}
+                      value={item.note}
+                      onChange={(e) => handleUpdateItem(idx, { note: e.target.value })}
+                      placeholder={
+                        locked
+                          ? AR.hiring.docStatusNotApplicableFemale
+                          : AR.hiring.docNotePlaceholder
+                      }
+                      className="w-full px-2.5 py-1 text-xs border border-slate-200 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                    />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

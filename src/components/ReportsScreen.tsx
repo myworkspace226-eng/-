@@ -29,6 +29,7 @@ import {
   ReportDatePreset,
 } from '../utils/printFormatters';
 import { ReportPrintTemplate } from './reports/ReportPrintTemplate';
+import { religionBase } from '../utils/validation';
 import { AR } from '../strings/ar';
 
 interface ReportsScreenProps {
@@ -608,7 +609,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       }
 
       case 'byReligion': {
-        const muslimGroup = reports.hiresByReligion.find((g) => g.religion === 'مسلم');
+        const muslimGroup = reports.hiresByReligion.find(
+          (g) => religionBase(g.religion) === 'مسلم'
+        );
         const otherCount = reports.newHires.length - (muslimGroup?.count || 0);
         const topReligion = reports.hiresByReligion[0]?.religion || AR.common.dash;
         const kpis: ReportPrintKpi[] = [

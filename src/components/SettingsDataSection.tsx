@@ -20,7 +20,11 @@ import {
   StorageInfo,
 } from '../types/hr';
 import { backupService } from '../services/backupService';
-import { storageService } from '../services/storageService';
+import {
+  DEFAULT_MALE_ONLY_DOC_LABELS,
+  storageService,
+} from '../services/storageService';
+import { isMaleOnlyDoc } from '../utils/validation';
 import { AR } from '../strings/ar';
 
 interface SettingsDataSectionProps {
@@ -185,6 +189,38 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'تعذر تحديث إعداد التصدير التلقائي.'
+      );
+    }
+  };
+
+  const handleToggleMaleOnlyDoc = async (docLabel: string, checked: boolean) => {
+    if (isReadOnly) {
+      setErrorMessage(AR.dataControl.readOnlyBlockedAction);
+      return;
+    }
+    clearFeedback();
+    try {
+      const currentLabels = Array.isArray(db.settings.maleOnlyDocLabels)
+        ? db.settings.maleOnlyDocLabels
+        : [...DEFAULT_MALE_ONLY_DOC_LABELS];
+      const cleaned = docLabel.trim();
+      const nextLabels = checked
+        ? currentLabels.includes(cleaned)
+          ? currentLabels
+          : [...currentLabels, cleaned]
+        : currentLabels.filter((entry) => entry.trim() !== cleaned);
+
+      await onCommitDatabase({
+        ...db,
+        settings: {
+          ...db.settings,
+          maleOnlyDocLabels: nextLabels,
+        },
+      });
+      setStatusMessage(AR.settings.maleOnlyDocsSavedNotice);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'تعذر تحديث قائمة بنود الذكور فقط.'
       );
     }
   };
@@ -515,6 +551,56 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Male-only document checklist labels */}
+      <div className="border border-slate-200 rounded p-3.5 bg-slate-50/40 space-y-2.5">
+        <div>
+          <h3 className="text-xs font-bold text-slate-900">
+            {AR.settings.maleOnlyDocsTitle}
+          </h3>
+          <p className="text-[11px] text-slate-600 mt-0.5">
+            {AR.settings.maleOnlyDocsHint}
+          </p>
+        </div>
+
+        {db.settings.documentItems.length === 0 ? (
+          <div className="text-xs text-slate-500">
+            {AR.settings.maleOnlyDocsEmptyList}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {db.settings.documentItems.map((docLabel) => {
+              const checked = isMaleOnlyDoc(docLabel, db.settings);
+              return (
+                <label
+                  key={docLabel}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded border text-xs bg-white transition-colors ${
+                    isReadOnly
+                      ? 'border-slate-200 text-slate-500 cursor-not-allowed opacity-70'
+                      : checked
+                        ? 'border-[#14476B]/50 text-slate-900 cursor-pointer'
+                        : 'border-slate-200 text-slate-800 hover:bg-slate-50 cursor-pointer'
+                  }`}
+                >
+                  <span className="font-medium truncate">{docLabel}</span>
+                  <span className="inline-flex items-center gap-1.5 shrink-0 font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      disabled={isReadOnly || busyAction !== null}
+                      checked={checked}
+                      onChange={(e) =>
+                        handleToggleMaleOnlyDoc(docLabel, e.target.checked)
+                      }
+                      className="w-4 h-4 rounded border-slate-300 text-[#14476B] disabled:cursor-not-allowed"
+                    />
+                    <span>{AR.settings.maleOnlyDocCheckboxLabel}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Danger Zone: Wipe All Data */}

@@ -17,6 +17,7 @@ import {
 import { formatApplicationKindBadge } from '../../services/hrOperations';
 import {
   normalizeMaritalForGender,
+  normalizeReligionForGender,
   parseEgyptianNationalId,
   pickGendered,
 } from '../../utils/validation';
@@ -482,7 +483,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
                 </td>
                 <th>{AR.forms.fields.religion}</th>
                 <td>
-                  <PrintValue value={person.religion} />
+                  <PrintValue value={normalizeReligionForGender(person.religion, resolvedGender)} />
                 </td>
               </tr>
 
