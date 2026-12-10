@@ -23,10 +23,15 @@ import {
 import {
   findPersonByIdentity,
   generateId,
+  getTodayISO,
   parseEgyptianNationalId,
   validatePassport,
   validatePhone,
 } from '../utils/validation';
+import {
+  DEFAULT_REHIRE_GAP_MONTHS,
+  sanitizeRehireGapMonths,
+} from './storageService';
 import {
   DEFAULT_LETTERHEAD,
   deriveGenderFromEgyptianId,
@@ -72,6 +77,9 @@ export interface InferredApplicationKind {
   kind: ApplicationKind;
   previousEndedPeriodsCount: number;
   matchedPerson?: PersonRecord;
+  lastEndDate?: string;
+  gapMonths?: number;
+  thresholdMonths: number;
 }
 
 export type ApplicationKindIdentityInput =
@@ -82,33 +90,106 @@ export type ApplicationKindIdentityInput =
       passportNumber?: string;
       passportCountry?: string;
       personId?: string;
+      referenceDate?: string;
     };
+
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function isEndedOrArchivedPeriod(period: EmploymentPeriodRecord): boolean {
   return period.status === 'منتهي' || Boolean(period.archived);
+}
+
+export function getEffectiveRehireGapMonths(
+  db: Pick<PrintexDatabase, 'settings'> | undefined | null
+): number {
+  return sanitizeRehireGapMonths(
+    db?.settings?.rehireGapMonths ?? DEFAULT_REHIRE_GAP_MONTHS
+  );
+}
+
+export function addMonthsISO(dateISO: string, months: number): string {
+  const match = ISO_DATE_RE.exec((dateISO || '').trim());
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+
+  const offsetMonths = Number.isFinite(months) ? Math.trunc(months) : 0;
+  const totalMonths = year * 12 + (month - 1) + offsetMonths;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthZeroBased = ((totalMonths % 12) + 12) % 12;
+  const targetMonth = targetMonthZeroBased + 1;
+  const maxDayInMonth = new Date(targetYear, targetMonth, 0).getDate();
+  const targetDay = Math.min(day, maxDayInMonth);
+
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(
+    2,
+    '0'
+  )}-${String(targetDay).padStart(2, '0')}`;
+}
+
+export function calculateCalendarMonthsBetween(
+  fromDateISO: string,
+  toDateISO: string
+): number {
+  const fromMatch = ISO_DATE_RE.exec((fromDateISO || '').trim());
+  const toMatch = ISO_DATE_RE.exec((toDateISO || '').trim());
+  if (!fromMatch || !toMatch) return 0;
+
+  const fromY = Number(fromMatch[1]);
+  const fromM = Number(fromMatch[2]);
+  const fromD = Number(fromMatch[3]);
+  const toY = Number(toMatch[1]);
+  const toM = Number(toMatch[2]);
+  const toD = Number(toMatch[3]);
+
+  if (toDateISO.trim() <= fromDateISO.trim()) return 0;
+  const diff = (toY - fromY) * 12 + (toM - fromM) - (toD < fromD ? 1 : 0);
+  return Math.max(0, diff);
+}
+
+function getLatestValidEndDate(periods: EmploymentPeriodRecord[]): string | undefined {
+  let latest: string | undefined;
+  for (const period of periods) {
+    const cleanEnd = (period.endDate || '').trim();
+    if (!ISO_DATE_RE.test(cleanEnd)) continue;
+    if (!latest || cleanEnd > latest) {
+      latest = cleanEnd;
+    }
+  }
+  return latest;
 }
 
 export function formatApplicationKindBadge(
   kind: ApplicationKind,
   previousPeriodsCount = 0
 ): string {
-  if (kind === 'new') {
-    return AR.forms.fields.kindNew;
+  const safeCount =
+    Number.isFinite(previousPeriodsCount) && previousPeriodsCount > 0
+      ? Math.floor(previousPeriodsCount)
+      : 0;
+  const unit = safeCount >= 2 && safeCount <= 10 ? 'فترات سابقة' : 'فترة سابقة';
+
+  if (kind === 'return') {
+    return safeCount > 0
+      ? `${AR.forms.fields.kindReturn} (${safeCount} ${unit})`
+      : AR.forms.fields.kindReturn;
   }
-  if (previousPeriodsCount > 0) {
-    const unit =
-      previousPeriodsCount >= 3 && previousPeriodsCount <= 10
-        ? 'فترات سابقة'
-        : 'فترة سابقة';
-    return `${AR.forms.fields.kindReturn} (${previousPeriodsCount} ${unit})`;
-  }
-  return AR.forms.fields.kindReturn;
+
+  return safeCount > 0
+    ? `${AR.forms.fields.kindNew} (له ${safeCount} ${unit})`
+    : AR.forms.fields.kindNew;
 }
 
 export function inferApplicationKind(
   db: PrintexDatabase,
   identity: ApplicationKindIdentityInput
 ): InferredApplicationKind {
+  const thresholdMonths = getEffectiveRehireGapMonths(db);
+  const referenceDate =
+    (typeof identity !== 'string' && identity?.referenceDate?.trim()) || getTodayISO();
+
   let matchedPerson: PersonRecord | undefined;
 
   if (typeof identity === 'string') {
@@ -138,17 +219,47 @@ export function inferApplicationKind(
     return {
       kind: 'new',
       previousEndedPeriodsCount: 0,
+      thresholdMonths,
     };
   }
 
-  const endedCount = db.employmentPeriods.filter(
+  const endedPeriods = db.employmentPeriods.filter(
     (p) => p.personId === matchedPerson!.id && isEndedOrArchivedPeriod(p)
-  ).length;
+  );
+  const endedCount = endedPeriods.length;
+
+  if (endedCount === 0) {
+    return {
+      kind: 'new',
+      previousEndedPeriodsCount: 0,
+      matchedPerson,
+      thresholdMonths,
+    };
+  }
+
+  const lastEndDate = getLatestValidEndDate(endedPeriods);
+  if (lastEndDate && ISO_DATE_RE.test(referenceDate)) {
+    const cutoffDate = addMonthsISO(lastEndDate, thresholdMonths);
+    const kind: ApplicationKind =
+      cutoffDate && referenceDate <= cutoffDate ? 'return' : 'new';
+    const gapMonths = calculateCalendarMonthsBetween(lastEndDate, referenceDate);
+
+    return {
+      kind,
+      previousEndedPeriodsCount: endedCount,
+      matchedPerson,
+      lastEndDate,
+      gapMonths,
+      thresholdMonths,
+    };
+  }
 
   return {
-    kind: endedCount > 0 ? 'return' : 'new',
+    kind: 'new',
     previousEndedPeriodsCount: endedCount,
     matchedPerson,
+    lastEndDate,
+    thresholdMonths,
   };
 }
 
@@ -174,7 +285,7 @@ export function resolveApplicationKind(
     ? db.employmentPeriods.find((p) => p.id === application.employmentPeriodId)
     : undefined;
 
-  const priorEndedPeriodsCount = db.employmentPeriods.filter((p) => {
+  const priorEndedPeriods = db.employmentPeriods.filter((p) => {
     if (p.personId !== application.personId) return false;
     if (p.id === application.employmentPeriodId) return false;
     if (!isEndedOrArchivedPeriod(p)) return false;
@@ -198,15 +309,15 @@ export function resolveApplicationKind(
     }
 
     return true;
-  }).length;
+  });
+
+  const priorEndedPeriodsCount = priorEndedPeriods.length;
+  const resolvedCount =
+    application.previousPeriodsCount !== undefined
+      ? application.previousPeriodsCount
+      : priorEndedPeriodsCount;
 
   if (application.kind === 'new' || application.kind === 'return') {
-    const resolvedCount =
-      application.kind === 'return'
-        ? application.previousPeriodsCount !== undefined
-          ? application.previousPeriodsCount
-          : priorEndedPeriodsCount
-        : 0;
     return {
       kind: application.kind,
       previousPeriodsCount: resolvedCount,
@@ -214,9 +325,20 @@ export function resolveApplicationKind(
     };
   }
 
+  const thresholdMonths = getEffectiveRehireGapMonths(db);
+  const referenceDate =
+    (application.registrationDate || '').trim() ||
+    (application.createdAt ? application.createdAt.slice(0, 10) : getTodayISO());
+  const lastEndDate = getLatestValidEndDate(priorEndedPeriods);
+  const cutoffDate = lastEndDate ? addMonthsISO(lastEndDate, thresholdMonths) : '';
+  const inferredKind: ApplicationKind =
+    cutoffDate && ISO_DATE_RE.test(referenceDate) && referenceDate <= cutoffDate
+      ? 'return'
+      : 'new';
+
   return {
-    kind: priorEndedPeriodsCount > 0 ? 'return' : 'new',
-    previousPeriodsCount: priorEndedPeriodsCount,
+    kind: inferredKind,
+    previousPeriodsCount: resolvedCount,
     isInferred: true,
   };
 }
@@ -235,18 +357,11 @@ export function updateApplicationKind(
 
   const person = db.people.find((p) => p.id === app.personId);
   const currentResolved = resolveApplicationKind(db, app, person);
-  const inferredPrior = resolveApplicationKind(
-    db,
-    { ...app, kind: undefined, previousPeriodsCount: undefined },
-    person
-  );
 
   const nextPreviousPeriodsCount =
-    input.kind === 'return'
-      ? app.previousPeriodsCount && app.previousPeriodsCount > 0
-        ? app.previousPeriodsCount
-        : inferredPrior.previousPeriodsCount
-      : 0;
+    app.previousPeriodsCount !== undefined
+      ? app.previousPeriodsCount
+      : currentResolved.previousPeriodsCount;
 
   const oldLabel =
     currentResolved.kind === 'return'
@@ -285,6 +400,34 @@ export function updateApplicationKind(
     lastModified: now,
     applications: nextApplications,
     auditLogs: auditEntry ? [...db.auditLogs, auditEntry] : db.auditLogs,
+  };
+}
+
+export function updateRehireGapMonths(
+  db: PrintexDatabase,
+  months: number
+): PrintexDatabase {
+  const oldMonths = getEffectiveRehireGapMonths(db);
+  const nextMonths = sanitizeRehireGapMonths(months);
+  const now = new Date().toISOString();
+  const auditEntry = buildAuditEntry(
+    'application',
+    'settings-rehire-gap',
+    AR.settings.rehireGapAuditLabel,
+    AR.settings.rehireGapAuditField,
+    oldMonths,
+    nextMonths,
+    now
+  );
+
+  return {
+    ...db,
+    lastModified: now,
+    settings: {
+      ...db.settings,
+      rehireGapMonths: nextMonths,
+    },
+    auditLogs: auditEntry ? [auditEntry, ...db.auditLogs] : db.auditLogs,
   };
 }
 
@@ -1127,32 +1270,45 @@ export function computeReportsData(
 
     const personPeriods = sortedPeriodsByPerson.get(period.personId) || [];
     const orderIdx = periodIndexMap.get(period.id) ?? 0;
-    const archivedPriorCount = db.employmentPeriods.filter(
+    const archivedPriorEndedPeriods = db.employmentPeriods.filter(
       (p) =>
         p.archived &&
+        isEndedOrArchivedPeriod(p) &&
         p.personId === period.personId &&
         p.id !== period.id &&
         ((p.actualStartDate || '') < (period.actualStartDate || '') ||
           ((p.actualStartDate || '') === (period.actualStartDate || '') &&
             (p.createdAt || '') < (period.createdAt || '')))
-    ).length;
-    const inferredPriorCount = orderIdx + archivedPriorCount;
-    const inferredReturning =
-      inferredPriorCount > 0 ||
-      (personPeriods.length > 1 && Boolean(person?.isQuickExitRecord));
+    );
+    const nonArchivedPriorEndedPeriods = personPeriods
+      .slice(0, orderIdx)
+      .filter(isEndedOrArchivedPeriod);
+    const allPriorEndedPeriods = [
+      ...nonArchivedPriorEndedPeriods,
+      ...archivedPriorEndedPeriods,
+    ];
+    const inferredPriorCount = orderIdx + archivedPriorEndedPeriods.length;
 
-    const hireKind: ApplicationKind =
-      linkedApp?.kind === 'new' || linkedApp?.kind === 'return'
-        ? linkedApp.kind
-        : inferredReturning
+    let hireKind: ApplicationKind;
+    if (linkedApp?.kind === 'new' || linkedApp?.kind === 'return') {
+      hireKind = linkedApp.kind;
+    } else if (linkedApp) {
+      hireKind = resolveApplicationKind(db, linkedApp, person).kind;
+    } else {
+      const gapMonths = getEffectiveRehireGapMonths(db);
+      const latestPriorEnd = getLatestValidEndDate(allPriorEndedPeriods);
+      const cutoffDate = latestPriorEnd ? addMonthsISO(latestPriorEnd, gapMonths) : '';
+      hireKind =
+        cutoffDate && ISO_DATE_RE.test(startDate) && startDate <= cutoffDate
           ? 'return'
           : 'new';
+    }
+
     const isReturning = hireKind === 'return';
-    const previousPeriodsCount = isReturning
-      ? linkedApp?.previousPeriodsCount !== undefined
+    const previousPeriodsCount =
+      linkedApp?.previousPeriodsCount !== undefined
         ? linkedApp.previousPeriodsCount
-        : inferredPriorCount
-      : 0;
+        : inferredPriorCount;
 
     const department = period.department || linkedApp?.department || '';
     const jobTitle = period.jobTitle || linkedApp?.jobTitle || '';

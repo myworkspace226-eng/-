@@ -276,10 +276,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                         badgeTone: r.isReturning ? 'amber' : 'green',
                       },
                       {
-                        text:
-                          r.isReturning && r.previousPeriodsCount > 0
-                            ? String(r.previousPeriodsCount)
-                            : AR.common.dash,
+                        text: String(r.previousPeriodsCount),
                         mono: true,
                       },
                     ],
@@ -778,10 +775,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           [c.hireType]: r.isReturning
             ? AR.reports.charts.dualReturnLabel
             : AR.reports.charts.dualNewLabel,
-          [c.previousPeriodsCount]:
-            r.isReturning && r.previousPeriodsCount > 0
-              ? r.previousPeriodsCount
-              : AR.common.dash,
+          [c.previousPeriodsCount]: r.previousPeriodsCount,
         }));
         exportSheetsToExcel(
           [{ name: 'التعيينات الجديدة', rows }],
@@ -1443,9 +1437,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
                               )}
                             </td>
                             <td className="px-3 py-2 tabular-nums font-semibold text-slate-700">
-                              {row.isReturning && row.previousPeriodsCount > 0
-                                ? row.previousPeriodsCount
-                                : AR.common.dash}
+                              {row.previousPeriodsCount}
                             </td>
                           </tr>
                         ))}

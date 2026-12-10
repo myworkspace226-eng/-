@@ -310,8 +310,22 @@ export function sanitizeCustomValues(input?: unknown): Record<string, string> {
   return out;
 }
 
+export const DEFAULT_REHIRE_GAP_MONTHS = 6;
+
+export function sanitizeRehireGapMonths(value: unknown): number {
+  const num =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value.trim())
+        : Number.NaN;
+  if (!Number.isFinite(num)) return DEFAULT_REHIRE_GAP_MONTHS;
+  return Math.min(24, Math.max(1, Math.round(num)));
+}
+
 function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
   const customSections = sanitizePrintSections(db.settings?.customSections);
+  const rehireGapMonths = sanitizeRehireGapMonths(db.settings?.rehireGapMonths);
   const applications = Array.isArray(db.applications)
     ? db.applications.map((app) =>
         app.customValues !== undefined
@@ -328,6 +342,7 @@ function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
     applications,
     settings: {
       ...db.settings,
+      rehireGapMonths,
       customSections,
     },
   };
@@ -396,6 +411,7 @@ export function createInitialDatabase(
     settings: {
       initialHeadcount: 500,
       highestPayrollCode: 0,
+      rehireGapMonths: DEFAULT_REHIRE_GAP_MONTHS,
       departments: [
         'القص',
         'الخياطة',

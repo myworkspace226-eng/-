@@ -78,6 +78,7 @@ interface FieldErrors {
   station?: string;
   lastSalary?: string;
   registrationDate?: string;
+  previousPeriodsCount?: string;
   rehireExceptionNote?: string;
   general?: string;
 }
@@ -116,6 +117,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [registrationDate, setRegistrationDate] = useState(getTodayISO());
   const [applicationKind, setApplicationKind] = useState<ApplicationKind>('new');
   const [kindManuallyOverridden, setKindManuallyOverridden] = useState(false);
+  const [manualPreviousPeriodsInput, setManualPreviousPeriodsInput] = useState('');
   const [category, setCategory] = useState<ApplicationCategory | ''>('');
   const [applicantNotes, setApplicantNotes] = useState('');
   const [rehireExceptionNote, setRehireExceptionNote] = useState('');
@@ -202,6 +204,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         passportNumber: passportNumberInput,
         passportCountry: passportCountryInput,
         personId: matchedPerson?.id,
+        referenceDate: registrationDate,
       }),
     [
       db,
@@ -210,6 +213,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       passportNumberInput,
       passportCountryInput,
       matchedPerson?.id,
+      registrationDate,
     ]
   );
 
@@ -253,6 +257,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     setRegistrationDate(getTodayISO());
     setApplicationKind('new');
     setKindManuallyOverridden(false);
+    setManualPreviousPeriodsInput('');
     setCategory('');
     setApplicantNotes('');
     setRehireExceptionNote('');
@@ -296,16 +301,18 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     const inferredOnLookup = inferApplicationKind(
       db,
       found
-        ? { personId: found.id }
+        ? { personId: found.id, referenceDate: registrationDate }
         : {
             nationalityType,
             nationalId: nationalIdInput,
             passportNumber: passportNumberInput,
             passportCountry: passportCountryInput,
+            referenceDate: registrationDate,
           }
     );
     setKindManuallyOverridden(false);
     setApplicationKind(inferredOnLookup.kind);
+    setManualPreviousPeriodsInput('');
     setRehireExceptionNote('');
     resetChecklist();
     setPendingAttachments([]);
@@ -435,6 +442,35 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
 
     if (!registrationDate) {
       nextErrors.registrationDate = AR.hiring.errors.registrationDateRequired;
+    }
+
+    let resolvedManualPeriodsCount = 0;
+    if (!matchedPerson) {
+      const trimmedPeriods = manualPreviousPeriodsInput.trim();
+      if (applicationKind === 'return') {
+        const parsedPeriods = Number(trimmedPeriods);
+        if (
+          !trimmedPeriods ||
+          !Number.isInteger(parsedPeriods) ||
+          parsedPeriods < 1 ||
+          parsedPeriods > 20
+        ) {
+          nextErrors.previousPeriodsCount = AR.hiring.previousPeriodsRequiredError;
+        } else {
+          resolvedManualPeriodsCount = parsedPeriods;
+        }
+      } else if (trimmedPeriods) {
+        const parsedPeriods = Number(trimmedPeriods);
+        if (
+          !Number.isInteger(parsedPeriods) ||
+          parsedPeriods < 0 ||
+          parsedPeriods > 20
+        ) {
+          nextErrors.previousPeriodsCount = AR.hiring.previousPeriodsRangeError;
+        } else {
+          resolvedManualPeriodsCount = parsedPeriods;
+        }
+      }
     }
 
     if (matchedPerson?.isBannedFromRehire && !rehireExceptionNote.trim()) {
@@ -600,10 +636,9 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         registrationDate
       );
 
-      const previousPeriodsCountForSave =
-        applicationKind === 'return'
-          ? inferredKindInfo.previousEndedPeriodsCount
-          : 0;
+      const previousPeriodsCountForSave = matchedPerson
+        ? inferredKindInfo.previousEndedPeriodsCount
+        : resolvedManualPeriodsCount;
 
       const newApplication: ApplicationRecord = {
         id: appId,
@@ -669,6 +704,19 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
         }
       );
 
+      if (previousPeriodsCountForSave > 0) {
+        nextAuditLogs.push({
+          id: generateId(),
+          entityType: 'application',
+          entityId: appId,
+          entityLabel: appLabel,
+          fieldName: AR.hiring.previousPeriodsCountLabel,
+          oldValue: AR.common.dash,
+          newValue: String(previousPeriodsCountForSave),
+          changedAt: now,
+        });
+      }
+
       const nextDb: PrintexDatabase = {
         ...db,
         people: nextPeople,
@@ -687,6 +735,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       });
       setLookupExecuted(false);
       setMatchedPerson(null);
+      setManualPreviousPeriodsInput('');
       setPendingAttachments([]);
     } catch (err) {
       setErrors({
@@ -783,6 +832,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   setErrors({});
                   setLookupExecuted(false);
                   setMatchedPerson(null);
+                  setManualPreviousPeriodsInput('');
                   setGender('');
                   setMilitaryStatus('');
                 }}
@@ -801,6 +851,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   setErrors({});
                   setLookupExecuted(false);
                   setMatchedPerson(null);
+                  setManualPreviousPeriodsInput('');
                   setGender('');
                   setMilitaryStatus('');
                 }}
@@ -865,14 +916,43 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                         </span>
                       </div>
                       {inferredKindInfo.previousEndedPeriodsCount > 0 && (
-                        <div className="px-2.5 py-1.5 bg-amber-50 border border-amber-300 rounded text-xs font-semibold text-amber-950 flex items-center gap-2">
-                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                        <div
+                          className={`px-2.5 py-1.5 border rounded text-xs font-semibold flex items-center gap-2 ${
+                            inferredKindInfo.kind === 'return'
+                              ? 'bg-amber-50 border-amber-300 text-amber-950'
+                              : 'bg-sky-50 border-sky-300 text-[#14476B]'
+                          }`}
+                        >
+                          <AlertTriangle
+                            className={`w-4 h-4 shrink-0 ${
+                              inferredKindInfo.kind === 'return'
+                                ? 'text-amber-700'
+                                : 'text-[#14476B]'
+                            }`}
+                          />
                           <span>
-                            {pickGendered('returningAutoBannerPrefix', effectiveGender)}{' '}
+                            {inferredKindInfo.kind === 'return' ? (
+                              <>
+                                {AR.hiring.gapReturnBannerPrefix}{' '}
+                                <span className="tabular-nums">
+                                  {inferredKindInfo.gapMonths ?? 0}
+                                </span>{' '}
+                                {AR.hiring.gapReturnBannerUnit}
+                              </>
+                            ) : (
+                              <>
+                                {AR.hiring.gapNewBannerPrefix}{' '}
+                                <span className="tabular-nums">
+                                  {inferredKindInfo.thresholdMonths}
+                                </span>{' '}
+                                {AR.hiring.gapNewBannerSuffix}
+                              </>
+                            )}
+                            {' — '}
+                            {AR.hiring.previousPeriodsCountLabel}:{' '}
                             <span className="tabular-nums">
                               {inferredKindInfo.previousEndedPeriodsCount}
-                            </span>{' '}
-                            {AR.hiring.returningAutoBannerUnit}
+                            </span>
                           </span>
                         </div>
                       )}
@@ -989,12 +1069,30 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                     </div>
                     <div className="text-xs text-amber-900 mt-0.5">
                       {inferredKindInfo.previousEndedPeriodsCount > 0 && (
-                        <div className="text-xs font-bold text-amber-950 mt-0.5">
-                          {pickGendered('returningAutoBannerPrefix', effectiveGender)}{' '}
-                          <span className="tabular-nums">
-                            {inferredKindInfo.previousEndedPeriodsCount}
-                          </span>{' '}
-                          {AR.hiring.returningAutoBannerUnit}
+                        <div
+                          className={`text-xs font-bold mt-0.5 ${
+                            inferredKindInfo.kind === 'return'
+                              ? 'text-amber-950'
+                              : 'text-[#14476B]'
+                          }`}
+                        >
+                          {inferredKindInfo.kind === 'return' ? (
+                            <>
+                              {AR.hiring.gapReturnBannerPrefix}{' '}
+                              <span className="tabular-nums">
+                                {inferredKindInfo.gapMonths ?? 0}
+                              </span>{' '}
+                              {AR.hiring.gapReturnBannerUnit}
+                            </>
+                          ) : (
+                            <>
+                              {AR.hiring.gapNewBannerPrefix}{' '}
+                              <span className="tabular-nums">
+                                {inferredKindInfo.thresholdMonths}
+                              </span>{' '}
+                              {AR.hiring.gapNewBannerSuffix}
+                            </>
+                          )}
                         </div>
                       )}
                       {AR.hiring.returningRegisteredName}{' '}
@@ -1451,8 +1549,12 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   aria-label={AR.hiring.applicationKindLabel}
                   value={applicationKind}
                   onChange={(e) => {
-                    setApplicationKind(e.target.value as ApplicationKind);
+                    const nextKind = e.target.value as ApplicationKind;
+                    setApplicationKind(nextKind);
                     setKindManuallyOverridden(true);
+                    if (errors.previousPeriodsCount) {
+                      setErrors({ ...errors, previousPeriodsCount: undefined });
+                    }
                   }}
                   className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20"
                 >
@@ -1460,14 +1562,70 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   <option value="return">{AR.hiring.kindReturnOption}</option>
                 </select>
                 {inferredKindInfo.previousEndedPeriodsCount > 0 && (
-                  <p className="mt-1 text-[11px] font-medium text-amber-800">
-                    {AR.hiring.returningKindHintPrefix}{' '}
-                    <span className="tabular-nums">
-                      {inferredKindInfo.previousEndedPeriodsCount}
-                    </span>{' '}
-                    {AR.hiring.returningAutoBannerUnit}{' '}
-                    {AR.hiring.returningKindHintSuffix}
+                  <p
+                    className={`mt-1 text-[11px] font-medium ${
+                      inferredKindInfo.kind === 'return'
+                        ? 'text-amber-800'
+                        : 'text-[#14476B]'
+                    }`}
+                  >
+                    {inferredKindInfo.kind === 'return'
+                      ? `${AR.hiring.gapReturnBannerPrefix} ${inferredKindInfo.gapMonths ?? 0} ${AR.hiring.gapReturnBannerUnit} · `
+                      : `${AR.hiring.gapNewBannerPrefix} ${inferredKindInfo.thresholdMonths} ${AR.hiring.gapNewBannerSuffix} · `}
+                    {AR.hiring.returningKindHintPrefix}
                   </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {AR.hiring.previousPeriodsCountLabel}{' '}
+                  {!matchedPerson && applicationKind === 'return' && (
+                    <span className="text-red-600">{AR.common.requiredMark}</span>
+                  )}
+                </label>
+                {matchedPerson ? (
+                  <>
+                    <input
+                      type="number"
+                      aria-label={AR.hiring.previousPeriodsCountLabel}
+                      readOnly
+                      disabled
+                      value={inferredKindInfo.previousEndedPeriodsCount}
+                      className="w-full px-3 py-1.5 text-sm ltr-field text-right tabular-nums bg-slate-50 text-slate-700 border border-slate-300 rounded"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      {AR.hiring.previousPeriodsAutoHint}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="number"
+                      aria-label={AR.hiring.previousPeriodsCountLabel}
+                      min={applicationKind === 'return' ? 1 : 0}
+                      max={20}
+                      step={1}
+                      value={manualPreviousPeriodsInput}
+                      onChange={(e) => {
+                        setManualPreviousPeriodsInput(e.target.value);
+                        if (errors.previousPeriodsCount) {
+                          setErrors({ ...errors, previousPeriodsCount: undefined });
+                        }
+                      }}
+                      placeholder={AR.hiring.previousPeriodsManualPlaceholder}
+                      className={`w-full px-3 py-1.5 text-sm ltr-field text-right tabular-nums bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
+                        errors.previousPeriodsCount
+                          ? 'border-red-500 focus:border-red-500'
+                          : 'border-slate-300 focus:border-[#14476B]'
+                      }`}
+                    />
+                    {errors.previousPeriodsCount && (
+                      <p className="mt-1 text-xs font-medium text-red-700">
+                        {errors.previousPeriodsCount}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
 

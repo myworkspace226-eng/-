@@ -213,6 +213,7 @@ export interface AppSettings {
   initialHeadcount: number;
   headcountBaseDate?: string; // YYYY-MM-DD تاريخ الأساس لحساب الدوران
   highestPayrollCode: number;
+  rehireGapMonths?: number; // 1..24 شهور الانقطاع لاعتبار العودة (افتراضي 6)
   departments: string[];
   jobTitles: string[];
   stations: string[];

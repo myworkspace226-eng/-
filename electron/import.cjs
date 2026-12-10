@@ -149,12 +149,54 @@ function genId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const DEFAULT_REHIRE_GAP_MONTHS = 6;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
 function getTodayISO() {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function sanitizeRehireGapMonths(value) {
+  const num =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value.trim())
+        : Number.NaN;
+  if (!Number.isFinite(num)) return DEFAULT_REHIRE_GAP_MONTHS;
+  return Math.min(24, Math.max(1, Math.round(num)));
+}
+
+function getEffectiveRehireGapMonths(db) {
+  return sanitizeRehireGapMonths(
+    db && db.settings ? db.settings.rehireGapMonths : DEFAULT_REHIRE_GAP_MONTHS
+  );
+}
+
+function addMonthsISO(dateISO, months) {
+  const match = ISO_DATE_RE.exec(String(dateISO || '').trim());
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+
+  const offsetMonths = Number.isFinite(months) ? Math.trunc(months) : 0;
+  const totalMonths = year * 12 + (month - 1) + offsetMonths;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthZeroBased = ((totalMonths % 12) + 12) % 12;
+  const targetMonth = targetMonthZeroBased + 1;
+  const maxDayInMonth = new Date(targetYear, targetMonth, 0).getDate();
+  const targetDay = Math.min(day, maxDayInMonth);
+
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(
+    2,
+    '0'
+  )}-${String(targetDay).padStart(2, '0')}`;
 }
 
 function getLocalTimestampForFile(date = new Date()) {
@@ -395,7 +437,7 @@ function generateImportTemplateBuffer() {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
-function parseAndValidateExcelBuffer(buffer, db) {
+function parseAndValidateExcelBuffer(buffer, db, referenceDate = getTodayISO()) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     return { ok: false, error: 'الملف المختار فارغ أو تعذر قراءته.' };
   }
@@ -488,12 +530,25 @@ function parseAndValidateExcelBuffer(buffer, db) {
   const activePeriodByCode = new Map();
   const activePersonIds = new Set();
   const endedPeriodsCountByPerson = new Map();
+  const lastEndDateByPerson = new Map();
+  const rehireGapMonths = getEffectiveRehireGapMonths(db);
+  const effectiveReferenceDate = ISO_DATE_RE.test(String(referenceDate || '').trim())
+    ? String(referenceDate).trim()
+    : getTodayISO();
+
   for (const period of db.employmentPeriods || []) {
     if (period.status === 'منتهي' || Boolean(period.archived)) {
       endedPeriodsCountByPerson.set(
         period.personId,
         (endedPeriodsCountByPerson.get(period.personId) || 0) + 1
       );
+      const cleanEnd = String(period.endDate || '').trim();
+      if (ISO_DATE_RE.test(cleanEnd)) {
+        const prevEnd = lastEndDateByPerson.get(period.personId);
+        if (!prevEnd || cleanEnd > prevEnd) {
+          lastEndDateByPerson.set(period.personId, cleanEnd);
+        }
+      }
     }
     if (period.archived) continue;
     if (period.status === 'نشط') {
@@ -830,9 +885,14 @@ function parseAndValidateExcelBuffer(buffer, db) {
     let rowPreviousPeriodsCount = 0;
     if (matchedPersonId) {
       const endedCount = endedPeriodsCountByPerson.get(matchedPersonId) || 0;
+      rowPreviousPeriodsCount = endedCount;
       if (endedCount > 0) {
-        rowKind = 'return';
-        rowPreviousPeriodsCount = endedCount;
+        const lastEndDate = lastEndDateByPerson.get(matchedPersonId);
+        const cutoffDate = lastEndDate
+          ? addMonthsISO(lastEndDate, rehireGapMonths)
+          : '';
+        rowKind =
+          cutoffDate && effectiveReferenceDate <= cutoffDate ? 'return' : 'new';
       }
     }
 
@@ -1098,6 +1158,9 @@ module.exports = {
   TEMPLATE_COLUMNS,
   TEMPLATE_EXAMPLE_ROW,
   sanitizeTextValue,
+  sanitizeRehireGapMonths,
+  getEffectiveRehireGapMonths,
+  addMonthsISO,
   parseStartDateCell,
   parseEgyptianNationalId,
   generateImportTemplateBuffer,

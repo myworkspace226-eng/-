@@ -9,12 +9,18 @@ import {
   Hash,
   List,
   Users,
+  Clock,
 } from 'lucide-react';
 import {
   LoadDatabaseResult,
   PrintexDatabase,
   StorageInfo,
 } from '../types/hr';
+import {
+  getEffectiveRehireGapMonths,
+  updateRehireGapMonths,
+} from '../services/hrOperations';
+import { sanitizeRehireGapMonths } from '../services/storageService';
 import { SettingsDataSection } from './SettingsDataSection';
 import { SettingsLetterheadSection } from './SettingsLetterheadSection';
 import { PrintThemeSection } from './PrintThemeSection';
@@ -56,14 +62,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [headcountMsg, setHeadcountMsg] = useState<string | null>(null);
   const [headcountErr, setHeadcountErr] = useState<string | null>(null);
 
+  const [rehireGapMonthsInput, setRehireGapMonthsInput] = useState(
+    String(getEffectiveRehireGapMonths(db))
+  );
+  const [rehireGapMsg, setRehireGapMsg] = useState<string | null>(null);
+  const [rehireGapErr, setRehireGapErr] = useState<string | null>(null);
+
   useEffect(() => {
     setHighestCodeInput(String(db.settings.highestPayrollCode ?? 0));
     setInitialHeadcountInput(String(db.settings.initialHeadcount ?? 500));
     setHeadcountBaseDateInput(db.settings.headcountBaseDate || '');
+    setRehireGapMonthsInput(String(getEffectiveRehireGapMonths(db)));
   }, [
     db.settings.highestPayrollCode,
     db.settings.initialHeadcount,
     db.settings.headcountBaseDate,
+    db.settings.rehireGapMonths,
   ]);
 
   const [newItems, setNewItems] = useState<Record<EditableListKey, string>>({
@@ -132,6 +146,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       },
     });
     setHeadcountMsg(AR.settings.headcountSaved);
+  };
+
+  const handleSaveRehireGap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnly) return;
+
+    setRehireGapErr(null);
+    setRehireGapMsg(null);
+
+    const parsed = Number(rehireGapMonthsInput.trim());
+    if (!rehireGapMonthsInput.trim() || !Number.isFinite(parsed)) {
+      setRehireGapErr(AR.settings.rehireGapError);
+      return;
+    }
+
+    const clamped = sanitizeRehireGapMonths(parsed);
+    const nextDb = updateRehireGapMonths(db, clamped);
+    await onCommitDatabase(nextDb);
+    setRehireGapMonthsInput(String(clamped));
+    setRehireGapMsg(AR.settings.rehireGapSavedNotice);
   };
 
   const handleAddItem = async (listKey: EditableListKey) => {
@@ -372,6 +406,58 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-800">
             <CheckCircle2 className="w-3.5 h-3.5" />
             <span>{highestCodeMsg}</span>
+          </div>
+        )}
+      </section>
+
+      {/* Rehire Gap Rule Months */}
+      <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
+        <div className="flex items-center gap-2 pb-2 border-b border-slate-200">
+          <Clock className="w-4 h-4 text-[#14476B]" />
+          <h2 className="text-sm font-bold text-slate-900">
+            {AR.settings.rehireGapSectionTitle}
+          </h2>
+        </div>
+
+        <form onSubmit={handleSaveRehireGap} className="flex flex-wrap items-end gap-3">
+          <div className="w-full sm:w-72">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {AR.settings.rehireGapLabel}
+            </label>
+            <input
+              type="number"
+              aria-label={AR.settings.rehireGapLabel}
+              step={1}
+              value={rehireGapMonthsInput}
+              disabled={isReadOnly}
+              onChange={(e) => {
+                setRehireGapMonthsInput(e.target.value);
+                setRehireGapErr(null);
+                setRehireGapMsg(null);
+              }}
+              className="w-full px-3 py-1.5 text-sm font-mono tabular-nums ltr-field text-right border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
+            />
+          </div>
+
+          {!isReadOnly && (
+            <button
+              type="submit"
+              className="px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded transition-colors"
+            >
+              {AR.settings.rehireGapSaveButton}
+            </button>
+          )}
+        </form>
+
+        <p className="text-xs text-slate-500">{AR.settings.rehireGapHint}</p>
+
+        {rehireGapErr && (
+          <p className="text-xs font-semibold text-red-700">{rehireGapErr}</p>
+        )}
+        {rehireGapMsg && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>{rehireGapMsg}</span>
           </div>
         )}
       </section>

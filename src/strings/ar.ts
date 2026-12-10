@@ -173,9 +173,20 @@ export const AR = {
     applicationKindLabel: 'نوع التعيين',
     kindNewOption: 'تعيين جديد',
     kindReturnOption: 'عودة',
+    previousPeriodsCountLabel: 'عدد الفترات السابقة',
+    previousPeriodsAutoHint: 'محسوب تلقائيًا من السجل التاريخي',
+    previousPeriodsManualPlaceholder: 'أدخل عدد الفترات (مثال: 2)',
+    previousPeriodsRequiredError:
+      'عدد الفترات السابقة إجباري عند اختيار «عودة» لشخص غير مسجل (من 1 إلى 20).',
+    previousPeriodsRangeError:
+      'عدد الفترات السابقة يجب أن يكون رقمًا صحيحًا من 0 إلى 20.',
+    gapReturnBannerPrefix: 'عودة بعد انقطاع',
+    gapReturnBannerUnit: 'شهر',
+    gapNewBannerPrefix: 'عامل سابق لكن انقطاعه >',
+    gapNewBannerSuffix: 'شهر — سيُسجل تعيين جديد',
     returningAutoBannerUnit: 'فترة سابقة',
-    returningKindHintPrefix: 'تم استنتاج النوع تلقائيًا (عودة بعد',
-    returningKindHintSuffix: '— قابل للتعديل يدويًا)',
+    returningKindHintPrefix: 'تم استنتاج النوع بقاعدة مدة الانقطاع — قابل للتعديل يدويًا',
+    returningKindHintSuffix: '',
     applicantNotesLabel: 'ملاحظات طلب التوظيف',
     applicantNotesPlaceholder: 'ملاحظات خاصة بهذا التقديم (الوردية، التزكية، إلخ)...',
 
@@ -678,6 +689,15 @@ export const AR = {
     customSectionsSavedNotice: 'تم حفظ تصنيفات الاستمارة المخصصة بنجاح.',
     customSectionsUnsavedHint: 'توجد تعديلات غير محفوظة — اضغط «حفظ تصنيفات الاستمارة» لتطبيقها.',
     customSectionsSaveError: 'تعذر حفظ تصنيفات الاستمارة.',
+    rehireGapSectionTitle: 'قاعدة مدة الانقطاع لاعتبار العودة',
+    rehireGapLabel: 'الحد الأقصى للانقطاع بالشهور (1 – 24 شهرًا)',
+    rehireGapHint:
+      'إذا كانت مدة انقطاع العامل السابق منذ آخر خروج أقل من أو تساوي هذا العدد من الشهور يُقترح «عودة»، وإذا تجاوزته يُقترح «تعيين جديد». يؤثر على الاستنتاجات الجديدة فقط ولا يغير الطلبات المحفوظة.',
+    rehireGapSaveButton: 'حفظ مدة الانقطاع',
+    rehireGapSavedNotice: 'تم حفظ قاعدة مدة الانقطاع وتسجيلها في سجل التعديلات.',
+    rehireGapError: 'يرجى إدخال عدد شهور صحيح (يُقصّ تلقائيًا بين 1 و24).',
+    rehireGapAuditLabel: 'إعدادات قاعدة الانقطاع',
+    rehireGapAuditField: 'مدة الانقطاع للعودة (شهور)',
   },
 
   dataControl: {
@@ -931,7 +951,7 @@ export const AR = {
   },
 
   forms: {
-    versionLabel: '1.7.0',
+    versionLabel: '1.7.2',
     currencyWord: 'جنيه مصري',
     phonePrefix: 'هاتف:',
     continuationBadge: 'تابع',
