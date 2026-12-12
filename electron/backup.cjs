@@ -193,15 +193,34 @@ function createBackupZip(storageManager, targetFolderPath, options = {}) {
     'settings.json',
     Buffer.from(JSON.stringify(db.settings || {}, null, 2), 'utf8')
   );
+  const trashItems = Array.isArray(db?.trash) ? db.trash : [];
+  const trashSummary = trashItems.map((item) => {
+    const periods = Array.isArray(item?.payload?.employmentPeriods)
+      ? item.payload.employmentPeriods
+      : [];
+    const employeeCodes = periods
+      .map((p) => Number(p?.employeeCode))
+      .filter((c) => Number.isInteger(c) && c > 0);
+    return {
+      id: item?.id || '',
+      kind: item?.kind || '',
+      sourceId: item?.sourceId || '',
+      deletedAt: item?.deletedAt || '',
+      employeeCodes,
+    };
+  });
+
   zip.addFile(
     'manifest.json',
     Buffer.from(
       JSON.stringify(
         {
           appId: 'com.printex.hr',
-          version: '1.3.0',
+          version: '1.8.1',
           exportedAt,
           counts,
+          trashCount: trashSummary.length,
+          trash: trashSummary,
           attachmentCount: attachmentFiles.length,
         },
         null,

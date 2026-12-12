@@ -19,6 +19,7 @@ import {
   PrintexDatabase,
   ReligionType,
   ReportPrintChartPayload,
+  TrashedItem,
 } from '../types/hr';
 import {
   findPersonByIdentity,
@@ -2312,6 +2313,614 @@ export function computeReportChartsData(
     turnoverChart,
   };
 }
+
+// ============================================================
+// Stage 1.8.1 — Safe Individual Deletion & Trash Bin Operations
+// ============================================================
+
+export function formatTrashedCodeDisplay(
+  code: number | string | null | undefined
+): string {
+  if (code === undefined || code === null || code === '') return '—';
+  const clean = String(code).replace(/^#+/, '').trim();
+  return clean ? `#${clean}` : '—';
+}
+
+export function hasActiveEmployeeCode(
+  db: PrintexDatabase,
+  code: number
+): boolean {
+  if (!Number.isInteger(code) || code <= 0) return false;
+  return db.employmentPeriods.some(
+    (p) => !p.archived && p.status === 'نشط' && p.employeeCode === code
+  );
+}
+
+export function getHighestActiveCode(db: PrintexDatabase): number {
+  let maxCode = 0;
+  for (const period of db.employmentPeriods) {
+    if (
+      !period.archived &&
+      period.status === 'نشط' &&
+      Number.isInteger(period.employeeCode) &&
+      period.employeeCode > maxCode
+    ) {
+      maxCode = period.employeeCode;
+    }
+  }
+  return maxCode;
+}
+
+export function listTrashItems(db: PrintexDatabase): TrashedItem[] {
+  const list = Array.isArray(db.trash) ? db.trash : [];
+  return [...list].sort((a, b) =>
+    (b.deletedAt || '').localeCompare(a.deletedAt || '')
+  );
+}
+
+export function findTrashedItemsByEmployeeCode(
+  db: PrintexDatabase,
+  code: number
+): TrashedItem[] {
+  if (!Number.isInteger(code) || code <= 0) return [];
+  const list = Array.isArray(db.trash) ? db.trash : [];
+  return list.filter((item) => {
+    const periods = item.payload?.employmentPeriods || [];
+    if (periods.some((p) => p.employeeCode === code)) return true;
+    return item.payload?.primaryEmployeeCode === code;
+  });
+}
+
+export function hasTrashedCode(db: PrintexDatabase, code: number): boolean {
+  return findTrashedItemsByEmployeeCode(db, code).length > 0;
+}
+
+export function getTrashedEntityIdSet(db: PrintexDatabase): Set<string> {
+  const set = new Set<string>();
+  const list = Array.isArray(db.trash) ? db.trash : [];
+  for (const item of list) {
+    if (item.sourceId) set.add(item.sourceId);
+    if (item.payload?.person?.id) set.add(item.payload.person.id);
+    for (const app of item.payload?.applications || []) {
+      if (app.id) set.add(app.id);
+    }
+    for (const period of item.payload?.employmentPeriods || []) {
+      if (period.id) set.add(period.id);
+    }
+  }
+  return set;
+}
+
+function computeNextHighestPayrollCodeAfterFree(
+  currentHighestPayrollCode: number,
+  freedActiveCodes: number[],
+  remainingDb: PrintexDatabase
+): number {
+  const currentHighest = Number.isFinite(currentHighestPayrollCode)
+    ? currentHighestPayrollCode
+    : 0;
+  if (freedActiveCodes.length === 0) {
+    return currentHighest;
+  }
+  const remainingMaxActive = getHighestActiveCode(remainingDb);
+  const maxFreed = Math.max(...freedActiveCodes);
+  if (maxFreed >= currentHighest && maxFreed > remainingMaxActive) {
+    return remainingMaxActive;
+  }
+  return currentHighest;
+}
+
+function extractUniqueAttachmentPaths(
+  applications: ApplicationRecord[]
+): string[] {
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  for (const app of applications) {
+    for (const att of app.attachments || []) {
+      const clean = (att.relativePath || '').replace(/\\/g, '/').trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        paths.push(clean);
+      }
+    }
+  }
+  return paths;
+}
+
+function pickPrimaryPeriodCode(
+  periods: EmploymentPeriodRecord[]
+): number | null {
+  if (periods.length === 0) return null;
+  const active = periods.find((p) => !p.archived && p.status === 'نشط');
+  if (active && Number.isInteger(active.employeeCode)) {
+    return active.employeeCode;
+  }
+  const sorted = [...periods].sort((a, b) =>
+    (b.actualStartDate || b.createdAt || '').localeCompare(
+      a.actualStartDate || a.createdAt || ''
+    )
+  );
+  const code = sorted[0]?.employeeCode;
+  return Number.isInteger(code) ? code : null;
+}
+
+export interface SoftDeletePersonInput {
+  personId: string;
+  reason?: string;
+  deletedByUserId?: string;
+  isReadOnly?: boolean;
+}
+
+export function softDeletePerson(
+  db: PrintexDatabase,
+  input: SoftDeletePersonInput
+): { nextDb: PrintexDatabase; trashedItem: TrashedItem } {
+  if (input.isReadOnly) {
+    throw new Error('الحذف معطّل في وضع القراءة فقط (نسخة للاطلاع).');
+  }
+
+  const person = db.people.find((p) => p.id === input.personId);
+  if (!person) {
+    throw new Error('لم يتم العثور على الشخص المطلوب حذفه.');
+  }
+
+  const personApps = db.applications.filter((a) => a.personId === person.id);
+  const personPeriods = db.employmentPeriods.filter(
+    (p) => p.personId === person.id
+  );
+  const attachmentsRelativePaths = extractUniqueAttachmentPaths(personApps);
+
+  const freedActiveCodes = personPeriods
+    .filter((p) => !p.archived && p.status === 'نشط' && Number.isInteger(p.employeeCode))
+    .map((p) => p.employeeCode);
+  const primaryCode = pickPrimaryPeriodCode(personPeriods);
+  const identityText = formatPersonIdentityText(person);
+  const snapshotParts = [person.fullNameAr, identityText];
+  if (primaryCode !== null) {
+    snapshotParts.push(`كود ${primaryCode}`);
+  }
+  snapshotParts.push(
+    `(${personApps.length} طلب · ${personPeriods.length} فترة · ${attachmentsRelativePaths.length} مرفق)`
+  );
+  const snapshot = snapshotParts.filter(Boolean).join(' — ');
+
+  const now = new Date().toISOString();
+  const trashedItem: TrashedItem = {
+    id: generateId(),
+    kind: 'person',
+    sourceId: person.id,
+    snapshot,
+    deletedAt: now,
+    deletedByUserId: input.deletedByUserId?.trim() || 'المستخدم المحلي',
+    attachmentsRelativePaths,
+    reason: input.reason?.trim() || undefined,
+    payload: {
+      person,
+      applications: personApps,
+      employmentPeriods: personPeriods,
+      primaryEmployeeCode: primaryCode,
+      primaryIdentity: identityText,
+      primaryLabel: person.fullNameAr,
+    },
+  };
+
+  const remainingDbBase: PrintexDatabase = {
+    ...db,
+    lastModified: now,
+    people: db.people.filter((p) => p.id !== person.id),
+    applications: db.applications.filter((a) => a.personId !== person.id),
+    employmentPeriods: db.employmentPeriods.filter(
+      (p) => p.personId !== person.id
+    ),
+  };
+
+  const nextHighestCode = computeNextHighestPayrollCodeAfterFree(
+    db.settings.highestPayrollCode ?? 0,
+    freedActiveCodes,
+    remainingDbBase
+  );
+
+  const auditEntry: AuditLogRecord = {
+    id: generateId(),
+    entityType: 'person',
+    entityId: person.id,
+    entityLabel: person.fullNameAr,
+    fieldName: 'حذف شخص',
+    oldValue: `${primaryCode !== null ? `كود ${primaryCode} · ` : ''}${personApps.length} طلب · ${personPeriods.length} فترة`,
+    newValue: 'نُقل إلى سلة المحذوفات',
+    changedAt: now,
+  };
+
+  const existingTrash = Array.isArray(db.trash) ? db.trash : [];
+  const nextDb: PrintexDatabase = {
+    ...remainingDbBase,
+    trash: [trashedItem, ...existingTrash],
+    auditLogs: [...db.auditLogs, auditEntry],
+    settings: {
+      ...db.settings,
+      highestPayrollCode: nextHighestCode,
+    },
+  };
+
+  return { nextDb, trashedItem };
+}
+
+export interface SoftDeleteApplicationInput {
+  applicationId: string;
+  reason?: string;
+  deletedByUserId?: string;
+  isReadOnly?: boolean;
+}
+
+export function softDeleteApplication(
+  db: PrintexDatabase,
+  input: SoftDeleteApplicationInput
+): { nextDb: PrintexDatabase; trashedItem: TrashedItem } {
+  if (input.isReadOnly) {
+    throw new Error('الحذف معطّل في وضع القراءة فقط (نسخة للاطلاع).');
+  }
+
+  const app = db.applications.find((a) => a.id === input.applicationId);
+  if (!app) {
+    throw new Error('لم يتم العثور على طلب التوظيف المطلوب حذفه.');
+  }
+
+  const person = db.people.find((p) => p.id === app.personId);
+  const linkedPeriods = db.employmentPeriods.filter(
+    (p) =>
+      p.applicationId === app.id ||
+      (app.employmentPeriodId ? p.id === app.employmentPeriodId : false)
+  );
+  const linkedPeriodIdSet = new Set(linkedPeriods.map((p) => p.id));
+  const attachmentsRelativePaths = extractUniqueAttachmentPaths([app]);
+
+  const freedActiveCodes = linkedPeriods
+    .filter((p) => !p.archived && p.status === 'نشط' && Number.isInteger(p.employeeCode))
+    .map((p) => p.employeeCode);
+  const primaryCode = pickPrimaryPeriodCode(linkedPeriods);
+  const primaryLabel = `${person?.fullNameAr || 'متقدم'} (طلب ${app.applicationNumber})`;
+  const snapshotParts = [
+    `طلب ${app.applicationNumber}`,
+    person?.fullNameAr || '—',
+  ];
+  if (primaryCode !== null) {
+    snapshotParts.push(`كود ${primaryCode}`);
+  }
+  snapshotParts.push(`(${attachmentsRelativePaths.length} مرفق)`);
+  const snapshot = snapshotParts.join(' — ');
+
+  const now = new Date().toISOString();
+  const trashedItem: TrashedItem = {
+    id: generateId(),
+    kind: 'application',
+    sourceId: app.id,
+    snapshot,
+    deletedAt: now,
+    deletedByUserId: input.deletedByUserId?.trim() || 'المستخدم المحلي',
+    attachmentsRelativePaths,
+    reason: input.reason?.trim() || undefined,
+    payload: {
+      applications: [app],
+      employmentPeriods: linkedPeriods,
+      primaryEmployeeCode: primaryCode,
+      primaryIdentity: app.applicationNumber,
+      primaryLabel,
+    },
+  };
+
+  const remainingDbBase: PrintexDatabase = {
+    ...db,
+    lastModified: now,
+    applications: db.applications.filter((a) => a.id !== app.id),
+    employmentPeriods: db.employmentPeriods.filter(
+      (p) => !linkedPeriodIdSet.has(p.id)
+    ),
+  };
+
+  const nextHighestCode = computeNextHighestPayrollCodeAfterFree(
+    db.settings.highestPayrollCode ?? 0,
+    freedActiveCodes,
+    remainingDbBase
+  );
+
+  const auditEntry: AuditLogRecord = {
+    id: generateId(),
+    entityType: 'application',
+    entityId: app.id,
+    entityLabel: primaryLabel,
+    fieldName: 'حذف طلب',
+    oldValue: `طلب ${app.applicationNumber}${primaryCode !== null ? ` · كود ${primaryCode}` : ''} (${app.status})`,
+    newValue: 'نُقل إلى سلة المحذوفات',
+    changedAt: now,
+  };
+
+  const existingTrash = Array.isArray(db.trash) ? db.trash : [];
+  const nextDb: PrintexDatabase = {
+    ...remainingDbBase,
+    trash: [trashedItem, ...existingTrash],
+    auditLogs: [...db.auditLogs, auditEntry],
+    settings: {
+      ...db.settings,
+      highestPayrollCode: nextHighestCode,
+    },
+  };
+
+  return { nextDb, trashedItem };
+}
+
+export interface RestoreFromTrashResult {
+  nextDb: PrintexDatabase;
+  restoredItem: TrashedItem;
+  reassignedCodes: Array<{ oldCode: number; newCode: number }>;
+  notice: string;
+}
+
+export function restoreFromTrash(
+  db: PrintexDatabase,
+  trashId: string,
+  options?: { isReadOnly?: boolean }
+): RestoreFromTrashResult {
+  if (options?.isReadOnly) {
+    throw new Error('الاستعادة معطّلة في وضع القراءة فقط (نسخة للاطلاع).');
+  }
+
+  const trashList = Array.isArray(db.trash) ? db.trash : [];
+  const trashItem = trashList.find((item) => item.id === trashId);
+  if (!trashItem) {
+    throw new Error('لم يتم العثور على السجل المطلوب في سلة المحذوفات.');
+  }
+  if (!trashItem.payload) {
+    throw new Error('بيانات السجل غير مكتملة ولا يمكن استعادته تلقائيًا.');
+  }
+
+  const now = new Date().toISOString();
+  const payload = trashItem.payload;
+  const nextPeople = [...db.people];
+  const existingPersonIds = new Set(nextPeople.map((p) => p.id));
+
+  if (trashItem.kind === 'person') {
+    const person = payload.person;
+    if (!person) {
+      throw new Error('بيانات ملف الشخص مفقودة داخل السلة.');
+    }
+    if (existingPersonIds.has(person.id)) {
+      throw new Error('هذا الشخص موجود بالفعل في السجل النشط ولا يمكن تكراره.');
+    }
+    if (!person.isQuickExitRecord) {
+      if (person.nationalityType === 'egyptian' && person.nationalId) {
+        const dup = findPersonByIdentity(nextPeople, {
+          nationalityType: 'egyptian',
+          nationalId: person.nationalId,
+        });
+        if (dup) {
+          throw new Error(
+            `الرقم القومي (${person.nationalId}) مسجل حاليًا لشخص آخر في السجل النشط (${dup.fullNameAr}).`
+          );
+        }
+      } else if (
+        person.nationalityType === 'foreign' &&
+        person.passportNumber &&
+        person.passportCountry
+      ) {
+        const dup = findPersonByIdentity(nextPeople, {
+          nationalityType: 'foreign',
+          passportNumber: person.passportNumber,
+          passportCountry: person.passportCountry,
+        });
+        if (dup) {
+          throw new Error(
+            `رقم الجواز (${person.passportNumber}) مسجل حاليًا لشخص آخر في السجل النشط (${dup.fullNameAr}).`
+          );
+        }
+      }
+    }
+    nextPeople.push({ ...person, updatedAt: now });
+  } else {
+    const app = payload.applications[0];
+    if (!app) {
+      throw new Error('بيانات الطلب مفقودة داخل السلة.');
+    }
+    if (!existingPersonIds.has(app.personId)) {
+      throw new Error(
+        'ملف الشخص المرتبط بهذا الطلب غير موجود في السجل النشط — استعد ملف الشخص أولًا.'
+      );
+    }
+    if (db.applications.some((a) => a.id === app.id)) {
+      throw new Error('هذا الطلب موجود بالفعل في السجل النشط.');
+    }
+    const hasActivePeriodToRestore = (payload.employmentPeriods || []).some(
+      (p) => !p.archived && p.status === 'نشط'
+    );
+    if (
+      hasActivePeriodToRestore &&
+      db.employmentPeriods.some(
+        (p) => !p.archived && p.personId === app.personId && p.status === 'نشط'
+      )
+    ) {
+      throw new Error(
+        'هذا العامل على رأس العمل حاليًا في فترة عمل أخرى؛ لا يمكن استعادة فترة نشطة متداخلة.'
+      );
+    }
+  }
+
+  const existingAppIds = new Set(db.applications.map((a) => a.id));
+  const restoredApps = (payload.applications || [])
+    .filter((a) => !existingAppIds.has(a.id))
+    .map((a) => ({ ...a, updatedAt: now }));
+  const nextApps = [...db.applications, ...restoredApps];
+
+  const existingPeriodIds = new Set(db.employmentPeriods.map((p) => p.id));
+  const reservedActiveCodes = new Set<number>(
+    db.employmentPeriods
+      .filter((p) => !p.archived && p.status === 'نشط')
+      .map((p) => p.employeeCode)
+  );
+  let runningMaxCode = Math.max(
+    getHighestActiveCode(db),
+    db.settings.highestPayrollCode ?? 0
+  );
+
+  const reassignedCodes: Array<{ oldCode: number; newCode: number }> = [];
+  const restoredPeriods: EmploymentPeriodRecord[] = [];
+
+  for (const period of payload.employmentPeriods || []) {
+    if (existingPeriodIds.has(period.id)) continue;
+
+    let finalCode = period.employeeCode;
+    const isActiveRestored = !period.archived && period.status === 'نشط';
+
+    if (isActiveRestored && reservedActiveCodes.has(period.employeeCode)) {
+      const oldCode = period.employeeCode;
+      const newCode = Math.max(
+        runningMaxCode,
+        ...Array.from(reservedActiveCodes)
+      ) + 1;
+      finalCode = newCode;
+      runningMaxCode = newCode;
+      reservedActiveCodes.add(newCode);
+      reassignedCodes.push({ oldCode, newCode });
+    } else if (isActiveRestored) {
+      reservedActiveCodes.add(finalCode);
+      if (finalCode > runningMaxCode) {
+        runningMaxCode = finalCode;
+      }
+    }
+
+    restoredPeriods.push({
+      ...period,
+      employeeCode: finalCode,
+      updatedAt: now,
+    });
+  }
+
+  const nextPeriods = [...db.employmentPeriods, ...restoredPeriods];
+  const nextHighestPayrollCode = Math.max(
+    db.settings.highestPayrollCode ?? 0,
+    runningMaxCode
+  );
+
+  const entityLabel =
+    payload.primaryLabel || trashItem.snapshot || trashItem.sourceId;
+  const codeChangeText = reassignedCodes
+    .map((c) => `تعديل الكود الوظيفي من ${c.oldCode} إلى ${c.newCode}`)
+    .join('، ');
+
+  const auditEntry: AuditLogRecord = {
+    id: generateId(),
+    entityType: trashItem.kind,
+    entityId: trashItem.sourceId,
+    entityLabel,
+    fieldName: 'استعادة من السلة',
+    oldValue:
+      reassignedCodes.length > 0
+        ? `في السلة (${reassignedCodes.map((c) => `كود قديم ${c.oldCode}`).join('، ')})`
+        : 'في سلة المحذوفات',
+    newValue:
+      reassignedCodes.length > 0
+        ? `تمت الاستعادة (${codeChangeText})`
+        : 'تمت الاستعادة إلى السجل النشط',
+    changedAt: now,
+  };
+
+  const notice =
+    reassignedCodes.length > 0
+      ? reassignedCodes
+          .map(
+            (c) =>
+              `${AR.trash.restoreCodeReassignedPrefix} (${c.oldCode}) ${AR.trash.restoreCodeReassignedMiddle} (${c.newCode}) ${AR.trash.restoreCodeReassignedSuffix}`
+          )
+          .join(' ')
+      : AR.trash.restoreSuccessNotice;
+
+  const nextDb: PrintexDatabase = {
+    ...db,
+    lastModified: now,
+    people: nextPeople,
+    applications: nextApps,
+    employmentPeriods: nextPeriods,
+    trash: trashList.filter((item) => item.id !== trashId),
+    auditLogs: [...db.auditLogs, auditEntry],
+    settings: {
+      ...db.settings,
+      highestPayrollCode: nextHighestPayrollCode,
+    },
+  };
+
+  return {
+    nextDb,
+    restoredItem: trashItem,
+    reassignedCodes,
+    notice,
+  };
+}
+
+export interface HardDeleteTrashResult {
+  nextDb: PrintexDatabase;
+  deletedItem: TrashedItem;
+  filesToDelete: string[];
+}
+
+export function hardDeleteTrashItem(
+  db: PrintexDatabase,
+  trashId: string,
+  options?: { isReadOnly?: boolean }
+): HardDeleteTrashResult {
+  if (options?.isReadOnly) {
+    throw new Error('الحذف النهائي معطّل في وضع القراءة فقط (نسخة للاطلاع).');
+  }
+
+  const trashList = Array.isArray(db.trash) ? db.trash : [];
+  const trashItem = trashList.find((item) => item.id === trashId);
+  if (!trashItem) {
+    throw new Error('لم يتم العثور على السجل المطلوب في سلة المحذوفات.');
+  }
+
+  const remainingTrash = trashList.filter((item) => item.id !== trashId);
+
+  const referencedElsewhere = new Set<string>();
+  for (const activeApp of db.applications) {
+    for (const att of activeApp.attachments || []) {
+      const clean = (att.relativePath || '').replace(/\\/g, '/').trim();
+      if (clean) referencedElsewhere.add(clean);
+    }
+  }
+  for (const otherTrash of remainingTrash) {
+    for (const rel of otherTrash.attachmentsRelativePaths || []) {
+      const clean = (rel || '').replace(/\\/g, '/').trim();
+      if (clean) referencedElsewhere.add(clean);
+    }
+  }
+
+  const filesToDelete = (trashItem.attachmentsRelativePaths || [])
+    .map((p) => p.replace(/\\/g, '/').trim())
+    .filter((p) => p && !referencedElsewhere.has(p));
+
+  const now = new Date().toISOString();
+  const auditEntry: AuditLogRecord = {
+    id: generateId(),
+    entityType: trashItem.kind,
+    entityId: trashItem.sourceId,
+    entityLabel: trashItem.payload?.primaryLabel || trashItem.snapshot,
+    fieldName: 'حذف نهائي من السلة',
+    oldValue: trashItem.snapshot,
+    newValue: 'محذوف نهائيًا',
+    changedAt: now,
+  };
+
+  const nextDb: PrintexDatabase = {
+    ...db,
+    lastModified: now,
+    trash: remainingTrash,
+    auditLogs: [...db.auditLogs, auditEntry],
+  };
+
+  return {
+    nextDb,
+    deletedItem: trashItem,
+    filesToDelete,
+  };
+}
+
 
 
 

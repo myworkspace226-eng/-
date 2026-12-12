@@ -27,6 +27,8 @@ import {
 import { isMaleOnlyDoc } from '../utils/validation';
 import { AR } from '../strings/ar';
 
+export type SettingsDataGroup = 'backup' | 'hiring';
+
 interface SettingsDataSectionProps {
   db: PrintexDatabase;
   storageInfo: StorageInfo;
@@ -34,6 +36,7 @@ interface SettingsDataSectionProps {
   onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
   onDatabaseStateUpdated: (result: LoadDatabaseResult) => void;
   onStorageInfoUpdated: (info: StorageInfo) => void;
+  group?: SettingsDataGroup;
 }
 
 export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
@@ -43,7 +46,10 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
   onCommitDatabase,
   onDatabaseStateUpdated,
   onStorageInfoUpdated,
+  group,
 }) => {
+  const showBackup = !group || group === 'backup';
+  const showHiring = !group || group === 'hiring';
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [oldFolderNotice, setOldFolderNotice] = useState<string | null>(null);
@@ -338,47 +344,51 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
 
   return (
     <section className="bg-white border border-slate-200 rounded-md p-4 space-y-4">
-      <div className="pb-2 border-b border-slate-200">
-        <div className="flex items-center gap-2">
-          <Database className="w-4 h-4 text-[#14476B]" />
-          <h2 className="text-sm font-bold text-slate-900">
-            {AR.dataControl.sectionTitle}
-          </h2>
-        </div>
-        <p className="text-xs text-slate-500 mt-0.5">
-          {AR.dataControl.sectionSubtitle}
-        </p>
-      </div>
-
-      {/* Current Path + OneDrive/Hijack Warning */}
-      <div className="p-3 bg-slate-50 border border-slate-200 rounded space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-slate-700">
-            {AR.dataControl.currentPathLabel}
-          </span>
-          <span
-            className="font-mono text-xs text-[#14476B] font-semibold ltr-field text-right break-all"
-            dir="ltr"
-          >
-            {storageInfo.dataFolderPath}
-          </span>
-        </div>
-
-        {storageInfo.isHijackedPath && (
-          <div className="p-3 bg-amber-50 border border-amber-300 rounded flex items-start gap-2.5 text-xs text-amber-950">
-            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <div className="font-bold">
-                {AR.dataControl.hijackedWarningTitle}
-              </div>
-              <p className="text-amber-900 leading-relaxed">
-                {storageInfo.hijackedReason || AR.dataControl.hijackedWarningHint}
-              </p>
-              <p className="text-amber-800">{AR.dataControl.hijackedWarningHint}</p>
+      {showBackup && (
+        <>
+          <div className="pb-2 border-b border-slate-200">
+            <div className="flex items-center gap-2">
+              <Database className="w-4 h-4 text-[#14476B]" />
+              <h2 className="text-sm font-bold text-slate-900">
+                {AR.dataControl.sectionTitle}
+              </h2>
             </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {AR.dataControl.sectionSubtitle}
+            </p>
           </div>
-        )}
-      </div>
+
+          {/* Current Path + OneDrive/Hijack Warning */}
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-700">
+                {AR.dataControl.currentPathLabel}
+              </span>
+              <span
+                className="font-mono text-xs text-[#14476B] font-semibold ltr-field text-right break-all"
+                dir="ltr"
+              >
+                {storageInfo.dataFolderPath}
+              </span>
+            </div>
+
+            {storageInfo.isHijackedPath && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded flex items-start gap-2.5 text-xs text-amber-950">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-bold">
+                    {AR.dataControl.hijackedWarningTitle}
+                  </div>
+                  <p className="text-amber-900 leading-relaxed">
+                    {storageInfo.hijackedReason || AR.dataControl.hijackedWarningHint}
+                  </p>
+                  <p className="text-amber-800">{AR.dataControl.hijackedWarningHint}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {statusMessage && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 rounded flex items-start gap-2 text-xs text-emerald-900">
@@ -387,7 +397,7 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
         </div>
       )}
 
-      {oldFolderNotice && (
+      {showBackup && oldFolderNotice && (
         <div className="p-3 bg-amber-50 border border-amber-300 rounded flex items-start gap-2 text-xs text-amber-950">
           <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
           <span className="font-semibold break-all">{oldFolderNotice}</span>
@@ -401,7 +411,9 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
         </div>
       )}
 
-      {/* Action Cards Grid */}
+      {showBackup && (
+        <>
+          {/* Action Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {/* Move Data Folder */}
         <div className="border border-slate-200 rounded p-3.5 bg-slate-50/50 flex flex-col justify-between gap-3">
@@ -551,83 +563,89 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
             </button>
           </div>
         </div>
-      </div>
+          </div>
+        </>
+      )}
 
-      {/* Male-only document checklist labels */}
-      <div className="border border-slate-200 rounded p-3.5 bg-slate-50/40 space-y-2.5">
-        <div>
-          <h3 className="text-xs font-bold text-slate-900">
-            {AR.settings.maleOnlyDocsTitle}
-          </h3>
-          <p className="text-[11px] text-slate-600 mt-0.5">
-            {AR.settings.maleOnlyDocsHint}
-          </p>
+      {showHiring && (
+        /* Male-only document checklist labels */
+        <div className="border border-slate-200 rounded p-3.5 bg-slate-50/40 space-y-2.5">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900">
+              {AR.settings.maleOnlyDocsTitle}
+            </h3>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              {AR.settings.maleOnlyDocsHint}
+            </p>
+          </div>
+
+          {db.settings.documentItems.length === 0 ? (
+            <div className="text-xs text-slate-500">
+              {AR.settings.maleOnlyDocsEmptyList}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {db.settings.documentItems.map((docLabel) => {
+                const checked = isMaleOnlyDoc(docLabel, db.settings);
+                return (
+                  <label
+                    key={docLabel}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded border text-xs bg-white transition-colors ${
+                      isReadOnly
+                        ? 'border-slate-200 text-slate-500 cursor-not-allowed opacity-70'
+                        : checked
+                          ? 'border-[#14476B]/50 text-slate-900 cursor-pointer'
+                          : 'border-slate-200 text-slate-800 hover:bg-slate-50 cursor-pointer'
+                    }`}
+                  >
+                    <span className="font-medium truncate">{docLabel}</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0 font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        disabled={isReadOnly || busyAction !== null}
+                        checked={checked}
+                        onChange={(e) =>
+                          handleToggleMaleOnlyDoc(docLabel, e.target.checked)
+                        }
+                        className="w-4 h-4 rounded border-slate-300 text-[#14476B] disabled:cursor-not-allowed"
+                      />
+                      <span>{AR.settings.maleOnlyDocCheckboxLabel}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
         </div>
+      )}
 
-        {db.settings.documentItems.length === 0 ? (
-          <div className="text-xs text-slate-500">
-            {AR.settings.maleOnlyDocsEmptyList}
+      {showBackup && (
+        <>
+          {/* Danger Zone: Wipe All Data */}
+          <div className="border border-red-200 bg-red-50/50 rounded p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5 max-w-2xl">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-red-900">
+                <Trash2 className="w-4 h-4 text-red-700" />
+                <span>{AR.dataControl.wipeTitle}</span>
+              </div>
+              <p className="text-[11px] text-red-800 leading-relaxed">
+                {AR.dataControl.wipeHint}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={isReadOnly || busyAction !== null}
+              onClick={openWipeModal}
+              title={isReadOnly ? AR.dataControl.readOnlyBlockedAction : undefined}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed rounded transition-colors shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{AR.dataControl.wipeOpenButton}</span>
+            </button>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {db.settings.documentItems.map((docLabel) => {
-              const checked = isMaleOnlyDoc(docLabel, db.settings);
-              return (
-                <label
-                  key={docLabel}
-                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded border text-xs bg-white transition-colors ${
-                    isReadOnly
-                      ? 'border-slate-200 text-slate-500 cursor-not-allowed opacity-70'
-                      : checked
-                        ? 'border-[#14476B]/50 text-slate-900 cursor-pointer'
-                        : 'border-slate-200 text-slate-800 hover:bg-slate-50 cursor-pointer'
-                  }`}
-                >
-                  <span className="font-medium truncate">{docLabel}</span>
-                  <span className="inline-flex items-center gap-1.5 shrink-0 font-semibold text-slate-700">
-                    <input
-                      type="checkbox"
-                      disabled={isReadOnly || busyAction !== null}
-                      checked={checked}
-                      onChange={(e) =>
-                        handleToggleMaleOnlyDoc(docLabel, e.target.checked)
-                      }
-                      className="w-4 h-4 rounded border-slate-300 text-[#14476B] disabled:cursor-not-allowed"
-                    />
-                    <span>{AR.settings.maleOnlyDocCheckboxLabel}</span>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
-      {/* Danger Zone: Wipe All Data */}
-      <div className="border border-red-200 bg-red-50/50 rounded p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-0.5 max-w-2xl">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-red-900">
-            <Trash2 className="w-4 h-4 text-red-700" />
-            <span>{AR.dataControl.wipeTitle}</span>
-          </div>
-          <p className="text-[11px] text-red-800 leading-relaxed">
-            {AR.dataControl.wipeHint}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          disabled={isReadOnly || busyAction !== null}
-          onClick={openWipeModal}
-          title={isReadOnly ? AR.dataControl.readOnlyBlockedAction : undefined}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed rounded transition-colors shrink-0"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          <span>{AR.dataControl.wipeOpenButton}</span>
-        </button>
-      </div>
-
-      {/* Restore Mode Confirmation Modal */}
+          {/* Restore Mode Confirmation Modal */}
       {restoreInspection && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-lg bg-white border border-slate-300 rounded-md shadow-xl overflow-hidden">
@@ -846,6 +864,8 @@ export const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </section>
   );

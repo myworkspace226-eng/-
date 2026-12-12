@@ -230,6 +230,25 @@ export interface AppSettings {
   customSections?: CustomSection[];
 }
 
+export interface TrashedItem {
+  id: string;
+  kind: 'person' | 'application';
+  sourceId: string;
+  snapshot: string;
+  deletedAt: string;
+  deletedByUserId: string;
+  attachmentsRelativePaths: string[];
+  reason?: string;
+  payload?: {
+    person?: PersonRecord;
+    applications: ApplicationRecord[];
+    employmentPeriods: EmploymentPeriodRecord[];
+    primaryEmployeeCode?: number | null;
+    primaryIdentity?: string;
+    primaryLabel?: string;
+  };
+}
+
 export interface PrintexDatabase {
   schemaVersion: number;
   lastModified: string;
@@ -237,6 +256,7 @@ export interface PrintexDatabase {
   applications: ApplicationRecord[];
   employmentPeriods: EmploymentPeriodRecord[];
   auditLogs: AuditLogRecord[];
+  trash?: TrashedItem[];
   settings: AppSettings;
 }
 

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Search, Shield } from 'lucide-react';
 import { PrintexDatabase } from '../types/hr';
+import { getTrashedEntityIdSet } from '../services/hrOperations';
 import { formatDateTimeArabic } from '../utils/validation';
 import { displayStatus } from '../utils/printFormatters';
 import { AR } from '../strings/ar';
@@ -20,6 +21,8 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({ db }) => {
     }
     return Array.from(set);
   }, [db.auditLogs]);
+
+  const trashedEntityIds = useMemo(() => getTrashedEntityIdSet(db), [db]);
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -116,7 +119,15 @@ export const AuditLogScreen: React.FC<AuditLogScreenProps> = ({ db }) => {
                       {formatDateTimeArabic(log.changedAt)}
                     </td>
                     <td className="px-3.5 py-2 font-semibold text-slate-900">
-                      {log.entityLabel}
+                      <span>{log.entityLabel}</span>
+                      {trashedEntityIds.has(log.entityId) && (
+                        <span
+                          title={AR.auditLog.trashedBadgeTooltip}
+                          className="inline-block mr-1.5 px-1.5 py-0.5 text-[10px] font-mono font-bold bg-red-50 text-red-700 border border-red-200 rounded"
+                        >
+                          #
+                        </span>
+                      )}
                     </td>
                     <td className="px-3.5 py-2">
                       <span className="inline-block px-2 py-0.5 bg-slate-100 border border-slate-200 rounded font-medium text-slate-800">

@@ -566,6 +566,7 @@ function parseAndValidateExcelBuffer(buffer, db, referenceDate = getTodayISO()) 
     : getTodayISO();
 
   for (const period of db.employmentPeriods || []) {
+    if (period.deletedAt) continue;
     if (period.status === 'منتهي' || Boolean(period.archived)) {
       endedPeriodsCountByPerson.set(
         period.personId,
@@ -590,6 +591,7 @@ function parseAndValidateExcelBuffer(buffer, db, referenceDate = getTodayISO()) 
   const personByNationalId = new Map();
   const personByPassportKey = new Map();
   for (const person of db.people || []) {
+    if (person.deletedAt) continue;
     personById.set(person.id, person);
     if (person.archived || person.isQuickExitRecord) continue;
     if (person.nationalityType === 'egyptian' && person.nationalId) {
@@ -656,7 +658,7 @@ function parseAndValidateExcelBuffer(buffer, db, referenceDate = getTodayISO()) 
       errors.push('الاسم بالعربية مطلوب.');
     }
 
-    // 2) Mandatory Employee Code (positive integer)
+    // 2) Mandatory Employee Code (positive integer; accepts optional # badge and strips it)
     const rawCodeVal = rawCells.employeeCode;
     let employeeCode = null;
     if (
@@ -672,7 +674,10 @@ function parseAndValidateExcelBuffer(buffer, db, referenceDate = getTodayISO()) 
         employeeCode = rawCodeVal;
       }
     } else {
-      const codeStr = normalizeArabicDigits(String(rawCodeVal)).trim();
+      const codeStr = normalizeArabicDigits(String(rawCodeVal))
+        .trim()
+        .replace(/^#+\s*|\s*#+$/g, '')
+        .trim();
       if (!/^\d+$/.test(codeStr)) {
         errors.push(`الكود الوظيفي (${codeStr}) يجب أن يكون رقمًا صحيحًا موجبًا.`);
       } else {

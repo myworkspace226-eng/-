@@ -375,6 +375,7 @@ export const AR = {
       'نوع الملف غير مدعوم. يُقبل فقط صور بصيغة JPG أو PNG أو WebP.',
     docsMaxSizeError: 'حجم الصورة يتجاوز الحد الأقصى المسموح به (15 ميجابايت).',
     docsReadOnlyNotice: 'وضع الاطلاع فقط — تعديل المسوغات والمرفقات معطّل.',
+    deleteAppButton: 'حذف هذا الطلب',
   },
 
   people: {
@@ -546,6 +547,31 @@ export const AR = {
         banReasonRequired: 'يجب كتابة سبب الحظر عند تفعيل خيار الحظر.',
         submitButton: 'تأكيد إنهاء الخدمة',
       },
+
+      deletePersonButton: 'حذف هذا الشخص',
+      deleteAppButton: 'حذف هذا الطلب',
+      trashedCodeTooltipPrefix:
+        'تنبيه: هذا الكود كان مستخدمًا سابقًا لسجل موجود في سلة المحذوفات:',
+      deleteModal: {
+        personTitle: 'تأكيد نقل الشخص إلى سلة المحذوفات',
+        appTitle: 'تأكيد نقل الطلب إلى سلة المحذوفات',
+        personSummaryPrefix: 'سيتم حذف: شخص',
+        appSummaryPrefix: 'سيتم حذف: طلب',
+        periodsWarningPrefix: '⚠️ هذا الشخص له',
+        periodsWarningMiddle: 'فترة عمل سابقة. حذفه سيحرر الكود',
+        periodsWarningSuffix:
+          'وقد يسبب لبسًا في كشوف الرواتب القديمة — راجع سجل التعديلات عند أي مراجعة.',
+        trashNotice:
+          'سيتم إخفاء السجل من الشاشات والتقارير ونقله إلى سلة المحذوفات مع حفظ المرفقات على القرص حتى الحذف النهائي.',
+        confirmPromptNationalId: 'اكتب الرقم القومي كاملًا للتأكيد:',
+        confirmPromptPassport: 'اكتب رقم الجواز كاملًا للتأكيد:',
+        confirmPromptName: 'اكتب الاسم بالعربية كاملًا للتأكيد:',
+        confirmPromptAppNumber: 'اكتب رقم الطلب كاملًا للتأكيد:',
+        confirmMismatchHint: 'يجب أن يطابق النص المكتوب القيمة المطلوبة تمامًا لتفعيل زر الحذف.',
+        reasonLabel: 'سبب الحذف (اختياري)',
+        reasonPlaceholder: 'مثال: إدخال مكرر / طلب خاطئ...',
+        confirmDeleteButton: 'نقل إلى سلة المحذوفات',
+      },
     },
   },
 
@@ -592,9 +618,16 @@ export const AR = {
     colField: 'الحقل',
     colOldValue: 'القيمة القديمة',
     colNewValue: 'القيمة الجديدة',
+    trashedBadgeTooltip: 'هذا السجل محذوف وموجود حاليًا في سلة المحذوفات',
   },
 
   settings: {
+    tabs: {
+      backup: 'البيانات والنسخ',
+      printing: 'الطباعة والاستمارة',
+      hiring: 'التعيين والمسوغات',
+      trash: 'المحذوفات',
+    },
     highestCodeSectionTitle: 'إعدادات الأكواد الوظيفية',
     highestCodeLabel: 'أعلى كود مستخدم في الرواتب حاليًا',
     highestCodeHint:
@@ -982,7 +1015,7 @@ export const AR = {
   },
 
   forms: {
-    versionLabel: '1.7.6',
+    versionLabel: '1.8.1',
     currencyWord: 'جنيه مصري',
     phonePrefix: 'هاتف:',
     continuationBadge: 'تابع',
@@ -1138,6 +1171,42 @@ export const AR = {
     pageNext: 'التالي',
     pageLabel: 'صفحة',
     pageOf: 'من',
+  },
+
+  trash: {
+    sectionTitle: 'سلة المحذوفات',
+    sectionSubtitle:
+      'السجلات المنقولة إلى السلة تبقى مخفية عن الشاشات والتقارير مع بقاء مرفقاتها على القرص حتى الحذف النهائي. الكود الوظيفي يتحرر فور النقل إلى السلة.',
+    readOnlyNotice: 'وضع الاطلاع فقط — الاستعادة والحذف النهائي معطّلان.',
+    searchPlaceholder: 'ابحث بالاسم أو رقم الطلب أو الرقم القومي أو الكود (#)...',
+    filterAll: 'الكل',
+    filterPerson: 'أشخاص',
+    filterApplication: 'طلبات',
+    emptyTitle: 'سلة المحذوفات فارغة',
+    emptyHint: 'لا توجد سجلات محذوفة حاليًا.',
+    kindPerson: 'شخص',
+    kindApplication: 'طلب',
+    colType: 'النوع',
+    colDetails: 'البيانات / الملخص',
+    colCode: 'الكود',
+    colDeletedAt: 'تاريخ الحذف',
+    colAttachments: 'المرفقات',
+    colReason: 'السبب',
+    colActions: 'إجراءات',
+    attachmentsCountUnit: 'مرفق',
+    restoreButton: 'استعادة',
+    hardDeleteButton: 'حذف نهائي',
+    restoreSuccessNotice: 'تمت استعادة السجل من سلة المحذوفات بنجاح.',
+    restoreCodeReassignedPrefix:
+      'تمت الاستعادة بنجاح مع حارس الكود: الكود القديم',
+    restoreCodeReassignedMiddle: 'مستخدم حاليًا لعامل نشط، فتم تعيين كود جديد',
+    restoreCodeReassignedSuffix: 'وتوثيق التغيير في سجل التعديلات.',
+    hardDeleteModalTitle: 'تأكيد الحذف النهائي من القرص',
+    hardDeleteWarning:
+      'تحذير: الحذف النهائي سيزيل هذا السجل من سلة المحذوفات ويمسح ملفات مرفقاته غير المشتركة نهائيًا من القرص الصلب ولا يمكن التراجع عنه.',
+    hardDeleteConfirmButton: 'حذف نهائي لا رجعة فيه',
+    hardDeleteSuccessPrefix: 'تم الحذف النهائي بنجاح',
+    hardDeleteFilesSuffix: 'ملف مرفق من القرص.',
   },
 } as const;
 

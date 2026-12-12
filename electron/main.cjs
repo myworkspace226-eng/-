@@ -995,6 +995,128 @@ app.whenReady().then(() => {
     fs.unlinkSync(targetPath);
     return { ok: true, deleted: true };
   });
+
+  ipcMain.handle('storage:delete-trash-attachments', (_event, payload) => {
+    const info = storageManager.getInfo();
+    if (info.isReadOnlyMode) {
+      throw new Error('التطبيق في وضع القراءة فقط (نسخة للاطلاع) ولا يمكن حذف مرفقات.');
+    }
+
+    const trashId =
+      payload && typeof payload === 'object' && typeof payload.trashId === 'string'
+        ? payload.trashId.trim()
+        : '';
+    const requestedPaths =
+      payload && typeof payload === 'object' && Array.isArray(payload.relativePaths)
+        ? payload.relativePaths
+        : [];
+
+    const dataDir = path.resolve(storageManager.getDataFolderPath());
+    const attachmentsDir = path.resolve(storageManager.getAttachmentsFolderPath());
+    const realAttachmentsDir = fs.existsSync(attachmentsDir)
+      ? fs.realpathSync(attachmentsDir)
+      : attachmentsDir;
+
+    const loaded = storageManager.loadDatabase();
+    const db = (loaded && loaded.database) || {};
+    const activeApps = Array.isArray(db.applications) ? db.applications : [];
+    const trashItems = Array.isArray(db.trash) ? db.trash : [];
+
+    // Protect any file still referenced by any active application or another trash record
+    const protectedPaths = new Set();
+    for (const appRecord of activeApps) {
+      if (!Array.isArray(appRecord?.attachments)) continue;
+      for (const att of appRecord.attachments) {
+        if (att && typeof att.relativePath === 'string') {
+          protectedPaths.add(att.relativePath.replace(/\\/g, '/').trim());
+        }
+      }
+    }
+    for (const item of trashItems) {
+      if (!item || item.id === trashId) continue;
+      const paths = Array.isArray(item.attachmentsRelativePaths)
+        ? item.attachmentsRelativePaths
+        : [];
+      for (const p of paths) {
+        if (typeof p === 'string') {
+          protectedPaths.add(p.replace(/\\/g, '/').trim());
+        }
+      }
+    }
+
+    const targetTrash = trashId ? trashItems.find((t) => t && t.id === trashId) : null;
+    if (!targetTrash) {
+      return {
+        ok: false,
+        deletedCount: 0,
+        skippedPaths: [],
+        reason: 'trash-item-not-found',
+      };
+    }
+
+    const allowedTrashPaths = new Set(
+      (Array.isArray(targetTrash.attachmentsRelativePaths)
+        ? targetTrash.attachmentsRelativePaths
+        : []
+      )
+        .filter((p) => typeof p === 'string')
+        .map((p) => p.replace(/\\/g, '/').trim())
+    );
+
+    let deletedCount = 0;
+    const skippedPaths = [];
+
+    for (const rawRel of requestedPaths) {
+      if (typeof rawRel !== 'string') continue;
+      const normalizedRel = rawRel.replace(/\\/g, '/').trim();
+      if (
+        !normalizedRel ||
+        normalizedRel.includes('\0') ||
+        normalizedRel.startsWith('/') ||
+        normalizedRel.split('/').includes('..') ||
+        !normalizedRel.startsWith('attachments/')
+      ) {
+        skippedPaths.push(rawRel);
+        continue;
+      }
+
+      if (!allowedTrashPaths.has(normalizedRel) || protectedPaths.has(normalizedRel)) {
+        skippedPaths.push(rawRel);
+        continue;
+      }
+
+      const targetPath = path.resolve(dataDir, normalizedRel);
+      if (
+        targetPath === attachmentsDir ||
+        !targetPath.startsWith(attachmentsDir + path.sep) ||
+        path.dirname(targetPath) !== attachmentsDir
+      ) {
+        skippedPaths.push(rawRel);
+        continue;
+      }
+
+      if (!fs.existsSync(targetPath)) {
+        continue;
+      }
+
+      const stat = fs.lstatSync(targetPath);
+      if (stat.isSymbolicLink() || stat.isDirectory()) {
+        skippedPaths.push(rawRel);
+        continue;
+      }
+
+      const realTargetDir = fs.realpathSync(path.dirname(targetPath));
+      if (realTargetDir !== realAttachmentsDir) {
+        skippedPaths.push(rawRel);
+        continue;
+      }
+
+      fs.unlinkSync(targetPath);
+      deletedCount += 1;
+    }
+
+    return { ok: true, deletedCount, skippedPaths };
+  });
   ipcMain.handle('storage:set-data-folder', (_event, folderPath) => {
     if (typeof folderPath !== 'string') {
       throw new Error('مسار المجلد غير صالح.');

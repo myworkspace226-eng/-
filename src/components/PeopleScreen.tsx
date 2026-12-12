@@ -19,6 +19,8 @@ import {
   AlertTriangle,
   ArrowUp,
   ArrowDown,
+  Trash2,
+  Info,
 } from 'lucide-react';
 import {
   ApplicationCategory,
@@ -62,10 +64,14 @@ import { storageService } from '../services/storageService';
 import {
   applyQuickCompletePerson,
   endPeriod,
+  findTrashedItemsByEmployeeCode,
   getPersonMissingFields,
+  softDeleteApplication,
+  softDeletePerson,
 } from '../services/hrOperations';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
 import { PrintActionBar } from './forms/PrintActionBar';
+import { DeleteConfirmationModal } from './TrashSection';
 import { AR } from '../strings/ar';
 
 interface PeopleScreenProps {
@@ -341,6 +347,28 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   const [quickError, setQuickError] = useState<string | null>(null);
   const [isSavingQuick, setIsSavingQuick] = useState(false);
   const [quickSavedNotice, setQuickSavedNotice] = useState<string | null>(null);
+
+  const [deleteModalTarget, setDeleteModalTarget] = useState<
+    | {
+        kind: 'person';
+        person: PersonRecord;
+        appsCount: number;
+        periodsCount: number;
+        attachmentsCount: number;
+        codesSummary: string;
+        confirmPrompt: string;
+        requiredMatchValue: string;
+      }
+    | {
+        kind: 'application';
+        application: ApplicationRecord;
+        attachmentsCount: number;
+        linkedCode?: number;
+      }
+    | null
+  >(null);
+  const [isDeletingTarget, setIsDeletingTarget] = useState(false);
+  const [deleteTargetError, setDeleteTargetError] = useState<string | null>(null);
 
   const periodsByPerson = useMemo(() => {
     const map = new Map<string, EmploymentPeriodRecord[]>();
@@ -1047,6 +1075,54 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   </>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const allPersonApps = db.applications.filter(
+                    (a) => a.personId === selectedPerson.id
+                  );
+                  const allPersonPeriods = db.employmentPeriods.filter(
+                    (p) => p.personId === selectedPerson.id
+                  );
+                  const attachmentPaths = new Set<string>();
+                  for (const a of allPersonApps) {
+                    for (const att of a.attachments || []) {
+                      if (att.relativePath) attachmentPaths.add(att.relativePath);
+                    }
+                  }
+                  const codesList = Array.from(
+                    new Set(
+                      allPersonPeriods
+                        .map((p) => p.employeeCode)
+                        .filter((c) => Number.isInteger(c) && c > 0)
+                    )
+                  );
+                  let confirmPrompt: string = AR.people.profile.deleteModal.confirmPromptName;
+                  let requiredMatchValue = selectedPerson.fullNameAr;
+                  if (selectedPerson.nationalityType === 'egyptian' && selectedPerson.nationalId) {
+                    confirmPrompt = AR.people.profile.deleteModal.confirmPromptNationalId;
+                    requiredMatchValue = selectedPerson.nationalId;
+                  } else if (selectedPerson.nationalityType === 'foreign' && selectedPerson.passportNumber) {
+                    confirmPrompt = AR.people.profile.deleteModal.confirmPromptPassport;
+                    requiredMatchValue = selectedPerson.passportNumber;
+                  }
+                  setDeleteTargetError(null);
+                  setDeleteModalTarget({
+                    kind: 'person',
+                    person: selectedPerson,
+                    appsCount: allPersonApps.length,
+                    periodsCount: allPersonPeriods.length,
+                    attachmentsCount: attachmentPaths.size,
+                    codesSummary: codesList.join('، ') || '—',
+                    confirmPrompt,
+                    requiredMatchValue,
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-700 bg-red-50 border border-red-300 rounded hover:bg-red-100 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{AR.people.profile.deletePersonButton}</span>
+              </button>
             </div>
           )}
         </div>
@@ -1233,7 +1309,29 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   {selectedPersonPeriods.map((period) => (
                     <tr key={period.id} className="hover:bg-slate-50">
                       <td className="px-3 py-2 font-mono tabular-nums font-bold text-[#14476B]">
-                        {period.employeeCode}
+                        <span className="inline-flex items-center gap-1">
+                          <span>{period.employeeCode}</span>
+                          {period.status === 'نشط' &&
+                            (() => {
+                              const trashedMatches = findTrashedItemsByEmployeeCode(
+                                db,
+                                period.employeeCode
+                              );
+                              if (trashedMatches.length === 0) return null;
+                              const tooltip = `${AR.people.profile.trashedCodeTooltipPrefix} ${trashedMatches
+                                .map((m) => m.payload?.primaryLabel || m.snapshot)
+                                .join(' | ')}`;
+                              return (
+                                <span
+                                  title={tooltip}
+                                  aria-label={tooltip}
+                                  className="inline-flex items-center text-sky-700 cursor-help"
+                                >
+                                  <Info className="w-3.5 h-3.5" />
+                                </span>
+                              );
+                            })()}
+                        </span>
                       </td>
                       <td className="px-3 py-2">{period.department || AR.common.dash}</td>
                       <td className="px-3 py-2">{period.jobTitle || AR.common.dash}</td>
@@ -1369,6 +1467,29 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                             ) : (
                               <ChevronDown className="w-3 h-3" />
                             )}
+                          </button>
+                        )}
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const linked = db.employmentPeriods.find(
+                                (p) =>
+                                  p.applicationId === app.id ||
+                                  (app.employmentPeriodId ? p.id === app.employmentPeriodId : false)
+                              );
+                              setDeleteTargetError(null);
+                              setDeleteModalTarget({
+                                kind: 'application',
+                                application: app,
+                                attachmentsCount: app.attachments.length,
+                                linkedCode: linked?.employeeCode,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{AR.people.profile.deleteAppButton}</span>
                           </button>
                         )}
                         <button
@@ -2396,6 +2517,80 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
             </div>
           </div>
         )}
+        {/* Safe Delete Confirmation Modal (Person or Application) */}
+        {deleteModalTarget && (
+          <DeleteConfirmationModal
+            isOpen={Boolean(deleteModalTarget)}
+            kind={deleteModalTarget.kind}
+            summaryLine={
+              deleteModalTarget.kind === 'person'
+                ? `${AR.people.profile.deleteModal.personSummaryPrefix} (${deleteModalTarget.appsCount} طلب / ${deleteModalTarget.periodsCount} فترة / ${deleteModalTarget.attachmentsCount} مرفق)`
+                : `${AR.people.profile.deleteModal.appSummaryPrefix} (${deleteModalTarget.attachmentsCount} مرفق)`
+            }
+            periodsWarningText={
+              deleteModalTarget.kind === 'person'
+                ? deleteModalTarget.periodsCount > 0
+                  ? `${AR.people.profile.deleteModal.periodsWarningPrefix} ${deleteModalTarget.periodsCount} ${AR.people.profile.deleteModal.periodsWarningMiddle} ${deleteModalTarget.codesSummary} ${AR.people.profile.deleteModal.periodsWarningSuffix}`
+                  : undefined
+                : deleteModalTarget.linkedCode
+                  ? `${AR.people.profile.deleteModal.periodsWarningPrefix} 1 ${AR.people.profile.deleteModal.periodsWarningMiddle} ${deleteModalTarget.linkedCode} ${AR.people.profile.deleteModal.periodsWarningSuffix}`
+                  : undefined
+            }
+            confirmPrompt={
+              deleteModalTarget.kind === 'person'
+                ? deleteModalTarget.confirmPrompt
+                : AR.people.profile.deleteModal.confirmPromptAppNumber
+            }
+            requiredMatchValue={
+              deleteModalTarget.kind === 'person'
+                ? deleteModalTarget.requiredMatchValue
+                : deleteModalTarget.application.applicationNumber
+            }
+            isSubmitting={isDeletingTarget}
+            errorMessage={deleteTargetError}
+            onCancel={() => {
+              if (!isDeletingTarget) {
+                setDeleteModalTarget(null);
+                setDeleteTargetError(null);
+              }
+            }}
+            onConfirm={async (reason) => {
+              if (isReadOnly || !deleteModalTarget) return;
+              setIsDeletingTarget(true);
+              setDeleteTargetError(null);
+              try {
+                if (deleteModalTarget.kind === 'person') {
+                  const { nextDb } = softDeletePerson(db, {
+                    personId: deleteModalTarget.person.id,
+                    reason,
+                    isReadOnly,
+                  });
+                  await onCommitDatabase(nextDb);
+                  setDeleteModalTarget(null);
+                  setActiveWorkflowAppId(null);
+                  onSelectPerson(null);
+                } else {
+                  const { nextDb } = softDeleteApplication(db, {
+                    applicationId: deleteModalTarget.application.id,
+                    reason,
+                    isReadOnly,
+                  });
+                  await onCommitDatabase(nextDb);
+                  if (activeWorkflowAppId === deleteModalTarget.application.id) {
+                    setActiveWorkflowAppId(null);
+                  }
+                  setDeleteModalTarget(null);
+                }
+              } catch (err) {
+                setDeleteTargetError(
+                  err instanceof Error ? err.message : 'تعذر نقل السجل إلى سلة المحذوفات.'
+                );
+              } finally {
+                setIsDeletingTarget(false);
+              }
+            }}
+          />
+        )}
       </div>
     );
   }
@@ -2640,8 +2835,27 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       </td>
                       <td className="px-3.5 py-2 font-mono tabular-nums">
                         {activePeriod ? (
-                          <span className="font-bold text-[#14476B]">
-                            {activePeriod.employeeCode}
+                          <span className="inline-flex items-center gap-1 font-bold text-[#14476B]">
+                            <span>{activePeriod.employeeCode}</span>
+                            {(() => {
+                              const trashedMatches = findTrashedItemsByEmployeeCode(
+                                db,
+                                activePeriod.employeeCode
+                              );
+                              if (trashedMatches.length === 0) return null;
+                              const tooltip = `${AR.people.profile.trashedCodeTooltipPrefix} ${trashedMatches
+                                .map((m) => m.payload?.primaryLabel || m.snapshot)
+                                .join(' | ')}`;
+                              return (
+                                <span
+                                  title={tooltip}
+                                  aria-label={tooltip}
+                                  className="inline-flex items-center text-sky-700 cursor-help"
+                                >
+                                  <Info className="w-3.5 h-3.5" />
+                                </span>
+                              );
+                            })()}
                           </span>
                         ) : latestPeriod ? (
                           <span className="text-slate-500">

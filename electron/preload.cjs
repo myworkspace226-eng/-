@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('printexAPI', {
   saveAttachment: (payload) => ipcRenderer.invoke('storage:save-attachment', payload),
   readAttachment: (relativePath) => ipcRenderer.invoke('storage:read-attachment', relativePath),
   deleteAttachment: (payload) => ipcRenderer.invoke('storage:delete-attachment', payload),
+  deleteTrashAttachments: (payload) =>
+    ipcRenderer.invoke('storage:delete-trash-attachments', payload),
   selectFolder: (optionsOrTitle) =>
     ipcRenderer.invoke('dialog:select-folder', optionsOrTitle),
   setDataFolder: (folderPath) => ipcRenderer.invoke('storage:set-data-folder', folderPath),

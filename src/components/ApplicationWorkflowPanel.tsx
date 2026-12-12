@@ -10,6 +10,7 @@ import {
   Layers,
   Save,
   FileCheck2,
+  Trash2,
 } from 'lucide-react';
 import {
   ApplicationCategory,
@@ -25,6 +26,7 @@ import {
   formatApplicationKindBadge,
   inspectEmployeeCode,
   resolveApplicationKind,
+  softDeleteApplication,
   startEmploymentPeriod,
   updateApplicationKind,
   updateApplicationSalary,
@@ -50,6 +52,7 @@ import {
   normalizeDocumentsChecklist,
   summarizeDocumentsChanges,
 } from './DocumentsEditor';
+import { DeleteConfirmationModal } from './TrashSection';
 import { AR } from '../strings/ar';
 
 export function updateApplicationCustomValues(
@@ -202,12 +205,18 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   const [docsSaveError, setDocsSaveError] = useState<string | null>(null);
   const [docsSavedMsg, setDocsSavedMsg] = useState<string | null>(null);
 
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeletingApp, setIsDeletingApp] = useState(false);
+  const [deleteAppError, setDeleteAppError] = useState<string | null>(null);
+
   useEffect(() => {
     setIsEditingDocs(false);
     setDocsMarkedForDeleteIds([]);
     setDocsPendingAttachments([]);
     setDocsSaveError(null);
     setDocsSavedMsg(null);
+    setIsDeleteModalOpen(false);
+    setDeleteAppError(null);
   }, [application?.id]);
 
   useEffect(() => {
@@ -649,7 +658,7 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
               )}
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleToggleDocsEditor}
@@ -666,6 +675,19 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                   : AR.workflow.docsEditButton}
               </span>
             </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteAppError(null);
+                  setIsDeleteModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{AR.workflow.deleteAppButton}</span>
+              </button>
+            )}
             <span
               className={`px-2.5 py-1 text-xs font-bold rounded border ${getStatusBadge(
                 application.status
@@ -1440,6 +1462,49 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
             </form>
           )}
         </section>
+      )}
+
+      {isDeleteModalOpen && (
+        <DeleteConfirmationModal
+          isOpen={isDeleteModalOpen}
+          kind="application"
+          summaryLine={`${AR.people.profile.deleteModal.appSummaryPrefix} (${application.attachments.length} ${AR.trash.attachmentsCountUnit})`}
+          periodsWarningText={
+            linkedPeriod
+              ? `${AR.people.profile.deleteModal.periodsWarningPrefix} 1 ${AR.people.profile.deleteModal.periodsWarningMiddle} ${linkedPeriod.employeeCode} ${AR.people.profile.deleteModal.periodsWarningSuffix}`
+              : undefined
+          }
+          confirmPrompt={AR.people.profile.deleteModal.confirmPromptAppNumber}
+          requiredMatchValue={application.applicationNumber}
+          isSubmitting={isDeletingApp}
+          errorMessage={deleteAppError}
+          onCancel={() => {
+            if (!isDeletingApp) {
+              setIsDeleteModalOpen(false);
+              setDeleteAppError(null);
+            }
+          }}
+          onConfirm={async (reason) => {
+            if (isReadOnly) return;
+            setIsDeletingApp(true);
+            setDeleteAppError(null);
+            try {
+              const { nextDb } = softDeleteApplication(db, {
+                applicationId: application.id,
+                reason,
+                isReadOnly,
+              });
+              await onCommitDatabase(nextDb);
+              setIsDeleteModalOpen(false);
+            } catch (err) {
+              setDeleteAppError(
+                err instanceof Error ? err.message : 'تعذر نقل الطلب إلى السلة.'
+              );
+            } finally {
+              setIsDeletingApp(false);
+            }
+          }}
+        />
       )}
     </div>
   );

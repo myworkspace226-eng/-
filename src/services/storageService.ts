@@ -15,6 +15,7 @@ import {
   ResolvedPrintTheme,
   RestoreBackupResult,
   StorageInfo,
+  TrashedItem,
   WipeDataResult,
 } from '../types/hr';
 import { DEFAULT_LETTERHEAD } from '../utils/printFormatters';
@@ -342,10 +343,94 @@ export function sanitizeRehireGapMonths(value: unknown): number {
   return Math.min(24, Math.max(1, Math.round(num)));
 }
 
+export function sanitizeTrashItems(raw: unknown): TrashedItem[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const clean: TrashedItem[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const src = item as Record<string, unknown>;
+    const id = typeof src.id === 'string' ? src.id.trim() : '';
+    const sourceId = typeof src.sourceId === 'string' ? src.sourceId.trim() : '';
+    const kind =
+      src.kind === 'person' || src.kind === 'application' ? src.kind : null;
+    if (!id || !sourceId || !kind || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const snapshot = typeof src.snapshot === 'string' ? src.snapshot : '';
+    const deletedAt = typeof src.deletedAt === 'string' ? src.deletedAt : '';
+    const deletedByUserId =
+      typeof src.deletedByUserId === 'string' && src.deletedByUserId.trim()
+        ? src.deletedByUserId.trim()
+        : 'المستخدم المحلي';
+    const attachmentsRelativePaths = Array.isArray(src.attachmentsRelativePaths)
+      ? Array.from(
+          new Set(
+            src.attachmentsRelativePaths
+              .filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+              .map((p) => p.replace(/\\/g, '/').trim())
+          )
+        )
+      : [];
+    const reason =
+      typeof src.reason === 'string' && src.reason.trim()
+        ? src.reason.trim()
+        : undefined;
+
+    let payload: TrashedItem['payload'];
+    if (src.payload && typeof src.payload === 'object' && !Array.isArray(src.payload)) {
+      const pSrc = src.payload as Record<string, unknown>;
+      payload = {
+        person:
+          pSrc.person && typeof pSrc.person === 'object' && !Array.isArray(pSrc.person)
+            ? (pSrc.person as TrashedItem['payload'] extends infer T
+                ? T extends { person?: infer P }
+                  ? P
+                  : never
+                : never)
+            : undefined,
+        applications: Array.isArray(pSrc.applications)
+          ? (pSrc.applications as NonNullable<TrashedItem['payload']>['applications'])
+          : [],
+        employmentPeriods: Array.isArray(pSrc.employmentPeriods)
+          ? (pSrc.employmentPeriods as NonNullable<
+              TrashedItem['payload']
+            >['employmentPeriods'])
+          : [],
+        primaryEmployeeCode:
+          typeof pSrc.primaryEmployeeCode === 'number' &&
+          Number.isFinite(pSrc.primaryEmployeeCode)
+            ? pSrc.primaryEmployeeCode
+            : null,
+        primaryIdentity:
+          typeof pSrc.primaryIdentity === 'string' ? pSrc.primaryIdentity : undefined,
+        primaryLabel:
+          typeof pSrc.primaryLabel === 'string' ? pSrc.primaryLabel : undefined,
+      };
+    }
+
+    clean.push({
+      id,
+      kind,
+      sourceId,
+      snapshot,
+      deletedAt,
+      deletedByUserId,
+      attachmentsRelativePaths,
+      reason,
+      payload,
+    });
+  }
+  return clean;
+}
+
 function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
   const customSections = sanitizePrintSections(db.settings?.customSections);
   const rehireGapMonths = sanitizeRehireGapMonths(db.settings?.rehireGapMonths);
   const maleOnlyDocLabels = sanitizeMaleOnlyDocLabels(db.settings?.maleOnlyDocLabels);
+  const trash = sanitizeTrashItems(db.trash);
   const applications = Array.isArray(db.applications)
     ? db.applications.map((app) =>
         app.customValues !== undefined
@@ -360,6 +445,7 @@ function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
   return {
     ...db,
     applications,
+    trash,
     settings: {
       ...db.settings,
       rehireGapMonths,
@@ -379,6 +465,19 @@ export interface PrintexElectronBridge {
     base64Data: string;
   }) => Promise<{ relativePath: string; sizeBytes: number }>;
   readAttachment: (relativePath: string) => Promise<string | null>;
+  deleteAttachment?: (payload: {
+    relativePath: string;
+    applicationId?: string;
+  }) => Promise<{ ok: boolean; deleted: boolean; reason?: string }>;
+  deleteTrashAttachments?: (payload: {
+    trashId: string;
+    relativePaths: string[];
+  }) => Promise<{
+    ok: boolean;
+    deletedCount: number;
+    skippedPaths: string[];
+    reason?: string;
+  }>;
   selectFolder: (
     optionsOrTitle?: string | { title?: string; defaultPath?: string }
   ) => Promise<string | null>;
@@ -429,6 +528,7 @@ export function createInitialDatabase(
     applications: [],
     employmentPeriods: [],
     auditLogs: [],
+    trash: [],
     settings: {
       initialHeadcount: 500,
       highestPayrollCode: 0,
@@ -682,6 +782,49 @@ export const storageService = {
       return window.printexAPI.readAttachment(relativePath);
     }
     return localStorage.getItem(`${BROWSER_ATTACHMENTS_PREFIX}${relativePath}`);
+  },
+
+  async deleteTrashAttachments(
+    trashId: string,
+    relativePaths: string[]
+  ): Promise<{
+    ok: boolean;
+    deletedCount: number;
+    skippedPaths: string[];
+    reason?: string;
+  }> {
+    if (!Array.isArray(relativePaths) || relativePaths.length === 0) {
+      return { ok: true, deletedCount: 0, skippedPaths: [] };
+    }
+    if (window.printexAPI?.deleteTrashAttachments) {
+      return window.printexAPI.deleteTrashAttachments({ trashId, relativePaths });
+    }
+    const info = getBrowserStorageInfo();
+    if (info.isReadOnlyMode) {
+      throw new Error(
+        'التطبيق في وضع القراءة فقط (نسخة للاطلاع) ولا يمكن حذف مرفقات.'
+      );
+    }
+    let deletedCount = 0;
+    const skippedPaths: string[] = [];
+    for (const rawRel of relativePaths) {
+      const normalizedRel = String(rawRel || '')
+        .replace(/\\/g, '/')
+        .trim();
+      if (
+        !normalizedRel ||
+        normalizedRel.includes('\0') ||
+        normalizedRel.startsWith('/') ||
+        normalizedRel.split('/').includes('..') ||
+        !normalizedRel.startsWith('attachments/')
+      ) {
+        skippedPaths.push(rawRel);
+        continue;
+      }
+      localStorage.removeItem(`${BROWSER_ATTACHMENTS_PREFIX}${normalizedRel}`);
+      deletedCount += 1;
+    }
+    return { ok: true, deletedCount, skippedPaths };
   },
 
   async printForm(formId: FormId, recordId: string): Promise<PrintActionResult> {
