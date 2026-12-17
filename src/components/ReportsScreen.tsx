@@ -21,6 +21,7 @@ import {
   computeReportsData,
 } from '../services/hrOperations';
 import { importService } from '../services/importService';
+import { storageService } from '../services/storageService';
 import {
   buildReportPdfFileName,
   DEFAULT_LETTERHEAD,
@@ -35,6 +36,7 @@ import { AR } from '../strings/ar';
 
 interface ReportsScreenProps {
   db: PrintexDatabase;
+  isReadOnly?: boolean;
   onOpenPersonProfile?: (personId: string) => void;
 }
 
@@ -75,6 +77,7 @@ function exportSheetsToExcel(
 
 export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   db,
+  isReadOnly = false,
   onOpenPersonProfile,
 }) => {
   const initialRange = useMemo(() => getPresetDateRange('currentMonth'), []);
@@ -91,7 +94,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   const [returning, setReturning] = useState<'all' | 'returning' | 'new'>('all');
 
   const [activeTab, setActiveTab] = useState<ActiveReportTab>('newHires');
-  const [busyAction, setBusyAction] = useState<'print' | 'pdf' | null>(null);
+  const [busyAction, setBusyAction] = useState<
+    'print' | 'pdf' | 'export-workers' | null
+  >(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -965,6 +970,34 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
     }
   };
 
+  const handleExportActiveWorkers = async () => {
+    setActionMessage(null);
+    setActionError(null);
+    if (isReadOnly) {
+      setActionError(AR.reports.exportReadOnlyError);
+      return;
+    }
+    setBusyAction('export-workers');
+    try {
+      const res = await storageService.exportActiveWorkersXlsx();
+      if (res.status === 'saved') {
+        setActionMessage(
+          `${AR.reports.exportActiveWorkersSavedPrefix} ${res.filePath} (${res.rowCount} ${AR.reports.exportActiveWorkersRowsSuffix})`
+        );
+      } else if (res.status === 'error') {
+        setActionError(res.message || AR.reports.exportReadOnlyError);
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message
+          ? err.message
+          : AR.reports.exportReadOnlyError
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const tabs: Array<{ id: ActiveReportTab; label: string; badge: string | number }> = [
     {
       id: 'newHires',
@@ -1254,6 +1287,22 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>{AR.reports.exportExcel}</span>
+            </button>
+
+            <button
+              type="button"
+              data-export-active-workers="true"
+              disabled={isReadOnly || busyAction !== null}
+              title={isReadOnly ? AR.reports.exportReadOnlyError : undefined}
+              onClick={handleExportActiveWorkers}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>
+                {busyAction === 'export-workers'
+                  ? AR.reports.exportingActiveWorkers
+                  : AR.reports.exportActiveWorkersExcel}
+              </span>
             </button>
           </div>
         </div>

@@ -1,15 +1,19 @@
 import {
   ApplicationCategory,
+  ApplicationJobDetailsChanges,
   ApplicationKind,
   ApplicationRecord,
   ApplicationStatus,
   AuditLogRecord,
   ChartBarPoint,
   ChartGranularity,
+  DocsReturnReceiverType,
+  DocsReturnRecord,
   EmploymentPeriodRecord,
   FormId,
   GenderType,
   MilitaryStatusType,
+  MissingDocsWorkerRow,
   MissingFieldKey,
   MissingFilesReportRow,
   NationalityType,
@@ -25,6 +29,7 @@ import {
   findPersonByIdentity,
   generateId,
   getTodayISO,
+  isMaleOnlyDoc,
   normalizeReligionForGender,
   parseEgyptianNationalId,
   religionBase,
@@ -33,8 +38,11 @@ import {
 } from '../utils/validation';
 import {
   DEFAULT_REHIRE_GAP_MONTHS,
+  getApplicableDocItemsByNationality,
   sanitizeRehireGapMonths,
 } from './storageService';
+
+export { getApplicableDocItemsByNationality };
 import {
   DEFAULT_LETTERHEAD,
   deriveGenderFromEgyptianId,
@@ -617,6 +625,177 @@ export function updateApplicationSalary(
     applications: nextApplications,
     employmentPeriods: nextPeriods,
     auditLogs: auditEntry ? [...db.auditLogs, auditEntry] : db.auditLogs,
+  };
+}
+
+function isValidISOCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+export function updateApplicationJobDetails(
+  db: PrintexDatabase,
+  applicationId: string,
+  changes: ApplicationJobDetailsChanges,
+  options?: { isReadOnly?: boolean }
+): PrintexDatabase {
+  const msgs = AR.people.profile.editJobModal;
+  if (options?.isReadOnly) {
+    throw new Error(msgs.readOnlyError);
+  }
+
+  const app = db.applications.find((a) => a.id === applicationId);
+  if (!app) {
+    throw new Error('لم يتم العثور على طلب التوظيف المطلوب.');
+  }
+
+  const allowedDepartments = Array.isArray(db.settings?.departments)
+    ? db.settings.departments.map((d) => String(d || '').trim()).filter(Boolean)
+    : [];
+  const allowedJobTitles = Array.isArray(db.settings?.jobTitles)
+    ? db.settings.jobTitles.map((j) => String(j || '').trim()).filter(Boolean)
+    : [];
+  const requiresDeptAndJob = app.status === 'معتمد' || app.status === 'باشر';
+
+  let nextCategory = app.category;
+  if (changes.category !== undefined) {
+    const trimmed = String(changes.category).trim();
+    if (trimmed && trimmed !== 'عامل' && trimmed !== 'موظف') {
+      throw new Error(msgs.invalidCategoryError);
+    }
+    nextCategory = trimmed ? (trimmed as ApplicationCategory) : undefined;
+  }
+
+  let nextDepartment = app.department;
+  if (changes.department !== undefined) {
+    const trimmed = String(changes.department).trim();
+    if (!trimmed && requiresDeptAndJob) {
+      throw new Error(msgs.requiredDeptError);
+    }
+    if (trimmed && !allowedDepartments.includes(trimmed)) {
+      throw new Error(msgs.invalidDeptError);
+    }
+    nextDepartment = trimmed || undefined;
+  }
+
+  let nextJobTitle = app.jobTitle;
+  if (changes.jobTitle !== undefined) {
+    const trimmed = String(changes.jobTitle).trim();
+    if (!trimmed && requiresDeptAndJob) {
+      throw new Error(msgs.requiredJobError);
+    }
+    if (trimmed && !allowedJobTitles.includes(trimmed)) {
+      throw new Error(msgs.invalidJobError);
+    }
+    nextJobTitle = trimmed || undefined;
+  }
+
+  let nextPracticalTest = app.practicalTest;
+  if (changes.practicalTest !== undefined) {
+    const trimmed = String(changes.practicalTest).trim();
+    if (trimmed && trimmed !== 'تم' && trimmed !== 'غير مطلوب') {
+      throw new Error(msgs.invalidPracticalTestError);
+    }
+    nextPracticalTest = trimmed ? (trimmed as PracticalTestStatus) : undefined;
+  }
+
+  let nextApprovalDate = app.approvalDate;
+  if (changes.approvalDate !== undefined) {
+    const trimmed = String(changes.approvalDate).trim();
+    if (trimmed && !isValidISOCalendarDate(trimmed)) {
+      throw new Error(msgs.invalidDateError);
+    }
+    if (!trimmed && requiresDeptAndJob && app.approvalDate) {
+      throw new Error(msgs.requiredApprovalDateError);
+    }
+    nextApprovalDate = trimmed || undefined;
+  }
+
+  const person = db.people.find((p) => p.id === app.personId);
+  const label = `${person?.fullNameAr || 'متقدم'} (طلب ${app.applicationNumber})`;
+  const now = new Date().toISOString();
+  const logs: AuditLogRecord[] = [];
+
+  const pushLog = (
+    fieldName: string,
+    oldVal: string | undefined,
+    newVal: string | undefined
+  ) => {
+    const entry = buildAuditEntry(
+      'application',
+      app.id,
+      label,
+      fieldName,
+      oldVal,
+      newVal,
+      now
+    );
+    if (entry) logs.push(entry);
+  };
+
+  pushLog(msgs.auditFields.category, app.category, nextCategory);
+  pushLog(msgs.auditFields.department, app.department, nextDepartment);
+  pushLog(msgs.auditFields.jobTitle, app.jobTitle, nextJobTitle);
+  pushLog(msgs.auditFields.practicalTest, app.practicalTest, nextPracticalTest);
+  pushLog(msgs.auditFields.approvalDate, app.approvalDate, nextApprovalDate);
+
+  if (logs.length === 0) {
+    return db;
+  }
+
+  const nextApplications = db.applications.map((item) =>
+    item.id === app.id
+      ? {
+          ...item,
+          category: nextCategory,
+          department: nextDepartment,
+          jobTitle: nextJobTitle,
+          practicalTest: nextPracticalTest,
+          approvalDate: nextApprovalDate,
+          updatedAt: now,
+        }
+      : item
+  );
+
+  const deptOrJobChanged =
+    (app.department || '') !== (nextDepartment || '') ||
+    (app.jobTitle || '') !== (nextJobTitle || '');
+
+  let periodsChanged = false;
+  const nextPeriods = deptOrJobChanged
+    ? db.employmentPeriods.map((period) => {
+        const isLinked = period.applicationId
+          ? period.applicationId === app.id
+          : Boolean(app.employmentPeriodId) && period.id === app.employmentPeriodId;
+        if (!isLinked) return period;
+        periodsChanged = true;
+        return {
+          ...period,
+          department: nextDepartment || '',
+          jobTitle: nextJobTitle || '',
+          updatedAt: now,
+        };
+      })
+    : db.employmentPeriods;
+
+  return {
+    ...db,
+    lastModified: now,
+    applications: nextApplications,
+    employmentPeriods: periodsChanged ? nextPeriods : db.employmentPeriods,
+    auditLogs: [...db.auditLogs, ...logs],
   };
 }
 
@@ -2918,6 +3097,230 @@ export function hardDeleteTrashItem(
     nextDb,
     deletedItem: trashItem,
     filesToDelete,
+  };
+}
+
+/**
+ * Pure list of active workers who have missing applicable hiring documents.
+ * Uses getApplicableDocItemsByNationality (foreigners checked against foreign list)
+ * and excludes male-only items (e.g. military status) for females.
+ */
+export function listMissingDocsWorkers(
+  db: PrintexDatabase
+): MissingDocsWorkerRow[] {
+  const people = Array.isArray(db.people) ? db.people : [];
+  const periods = Array.isArray(db.employmentPeriods) ? db.employmentPeriods : [];
+  const applications = Array.isArray(db.applications) ? db.applications : [];
+
+  const personById = new Map<string, PersonRecord>();
+  for (const person of people) {
+    if (person && !person.archived) {
+      personById.set(person.id, person);
+    }
+  }
+
+  const appById = new Map<string, ApplicationRecord>();
+  const appByPeriodId = new Map<string, ApplicationRecord>();
+  const latestAppByPersonId = new Map<string, ApplicationRecord>();
+
+  for (const app of applications) {
+    if (!app || app.archived) continue;
+    appById.set(app.id, app);
+    if (app.employmentPeriodId) {
+      appByPeriodId.set(app.employmentPeriodId, app);
+    }
+    const existing = latestAppByPersonId.get(app.personId);
+    const appKey = app.registrationDate || app.createdAt || '';
+    const existingKey = existing
+      ? existing.registrationDate || existing.createdAt || ''
+      : '';
+    if (!existing || appKey >= existingKey) {
+      latestAppByPersonId.set(app.personId, app);
+    }
+  }
+
+  const maleOnlySettings =
+    db.settings?.maleOnlyDocLabels !== undefined
+      ? { maleOnlyDocLabels: db.settings.maleOnlyDocLabels }
+      : undefined;
+
+  const rows: MissingDocsWorkerRow[] = [];
+
+  for (const period of periods) {
+    if (!period || period.archived || period.status !== 'نشط') continue;
+    const person = personById.get(period.personId);
+    if (!person) continue;
+
+    const linkedApp =
+      (period.applicationId ? appById.get(period.applicationId) : undefined) ||
+      appByPeriodId.get(period.id) ||
+      latestAppByPersonId.get(person.id);
+
+    if (!linkedApp) continue;
+
+    const applicableLabels = getApplicableDocItemsByNationality(person, db.settings);
+    const sourceList = Array.isArray(linkedApp.documentsChecklist)
+      ? linkedApp.documentsChecklist
+      : [];
+    const gender = resolvePersonGender(person);
+    const missingLabels: string[] = [];
+
+    for (let idx = 0; idx < applicableLabels.length; idx += 1) {
+      const label = String(applicableLabels[idx] || '').trim();
+      if (!label) continue;
+      if (gender === 'أنثى' && isMaleOnlyDoc(label, maleOnlySettings)) {
+        continue;
+      }
+
+      const expectedKey = `doc_${idx}`;
+      const matched =
+        sourceList.find(
+          (item) => item && String(item.label || '').trim() === label
+        ) ||
+        sourceList.find(
+          (item) =>
+            item &&
+            item.key === expectedKey &&
+            (!item.label || String(item.label).trim() === label)
+        );
+
+      if (!gender && matched?.status === 'غير منطبق') {
+        continue;
+      }
+      if (matched?.status !== 'موجود') {
+        missingLabels.push(label);
+      }
+    }
+
+    if (missingLabels.length > 0) {
+      rows.push({
+        personId: person.id,
+        periodId: period.id,
+        applicationId: linkedApp.id,
+        employeeCode: period.employeeCode,
+        fullNameAr: person.fullNameAr,
+        missingCount: missingLabels.length,
+        missingLabels,
+      });
+    }
+  }
+
+  rows.sort((a, b) => {
+    const codeDiff = (a.employeeCode || 0) - (b.employeeCode || 0);
+    if (codeDiff !== 0) return codeDiff;
+    return a.fullNameAr.localeCompare(b.fullNameAr, 'ar');
+  });
+
+  return rows;
+}
+
+export interface RecordDocsReturnPayload {
+  receiverType: DocsReturnReceiverType;
+  delegateName?: string;
+  delegateId?: string;
+  printedBy?: string;
+  isReadOnly?: boolean;
+  now?: string;
+}
+
+/**
+ * Records original-documents return acknowledgment on an ended employment period
+ * along with a single audit log entry.
+ * - Rejects in read-only mode.
+ * - Rejects active/non-ended periods.
+ * - Idempotent: if period.docsReturn already exists, returns db unchanged (no new audit log).
+ */
+export function recordDocsReturn(
+  db: PrintexDatabase,
+  periodId: string,
+  payload: RecordDocsReturnPayload
+): PrintexDatabase {
+  if (payload?.isReadOnly) {
+    throw new Error(AR.docsReturn.readOnlyError);
+  }
+
+  const period = (db.employmentPeriods || []).find((p) => p.id === periodId);
+  if (!period) {
+    throw new Error(AR.docsReturn.periodNotFoundError);
+  }
+  if (period.status !== 'منتهي') {
+    throw new Error(AR.docsReturn.periodNotEndedError);
+  }
+
+  // Re-printing later reads the stored record and never overwrites or adds a new log
+  if (period.docsReturn) {
+    return db;
+  }
+
+  const receiverType = payload?.receiverType;
+  if (receiverType !== 'self' && receiverType !== 'delegate') {
+    throw new Error(AR.docsReturn.invalidReceiverError);
+  }
+
+  const delegateName =
+    receiverType === 'delegate'
+      ? String(payload.delegateName || '').trim().slice(0, 120)
+      : '';
+  const delegateId =
+    receiverType === 'delegate'
+      ? String(payload.delegateId || '').trim().slice(0, 60)
+      : '';
+
+  if (receiverType === 'delegate' && (!delegateName || !delegateId)) {
+    throw new Error(AR.docsReturn.delegateRequiredError);
+  }
+
+  const nowIso =
+    payload.now && !Number.isNaN(Date.parse(payload.now))
+      ? payload.now
+      : new Date().toISOString();
+  const printedBy =
+    String(payload.printedBy || '').trim().slice(0, 80) || 'المستخدم المحلي';
+
+  const letterhead = db.settings?.letterhead;
+  const companyNameSnapshotAr =
+    String(letterhead?.nameAr || '').trim() || DEFAULT_LETTERHEAD.nameAr;
+  const companyNameSnapshotEn =
+    String(letterhead?.nameEn || '').trim() || DEFAULT_LETTERHEAD.nameEn;
+
+  const record: DocsReturnRecord = {
+    returnedAt: nowIso,
+    receiverType,
+    ...(receiverType === 'delegate' ? { delegateName, delegateId } : {}),
+    printedBy,
+    printedAt: nowIso,
+    companyNameSnapshotAr,
+    companyNameSnapshotEn,
+  };
+
+  const person = (db.people || []).find((p) => p.id === period.personId);
+  const entityLabel = person
+    ? `${person.fullNameAr} (كود ${period.employeeCode})`
+    : `كود ${period.employeeCode}`;
+  const summary =
+    receiverType === 'delegate'
+      ? `${AR.docsReturn.receiverDelegate}: ${delegateName} (${delegateId})`
+      : AR.docsReturn.receiverSelf;
+
+  const auditEntry = buildAuditEntry(
+    'period',
+    period.id,
+    entityLabel,
+    'إقرار استلام المستندات',
+    '—',
+    summary,
+    nowIso
+  );
+
+  const nextPeriods = db.employmentPeriods.map((p) =>
+    p.id === period.id ? { ...p, docsReturn: record, updatedAt: nowIso } : p
+  );
+
+  return {
+    ...db,
+    lastModified: nowIso,
+    employmentPeriods: nextPeriods,
+    auditLogs: auditEntry ? [...db.auditLogs, auditEntry] : db.auditLogs,
   };
 }
 

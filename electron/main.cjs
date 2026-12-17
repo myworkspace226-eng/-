@@ -1,8 +1,20 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, session } = require('electron');
+let electronModule = {};
+if (process.versions && process.versions.electron) {
+  try {
+    const loadedElectron = require('electron');
+    if (loadedElectron && typeof loadedElectron === 'object') {
+      electronModule = loadedElectron;
+    }
+  } catch {
+    electronModule = {};
+  }
+}
+const { app, BrowserWindow, ipcMain, dialog, Menu, session } = electronModule;
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const XLSX = require('xlsx');
 const { PrintexStorageManager, atomicWriteBuffer } = require('./storage.cjs');
 const {
   createBackupZip,
@@ -22,8 +34,226 @@ let mainWindow = null;
 let storageManager = null;
 let isPrintBusy = false;
 
-const ALLOWED_FORM_IDS = new Set(['applicant', 'approval', 'start']);
+const ALLOWED_FORM_IDS = new Set(['applicant', 'approval', 'start', 'docs-return']);
 const SAFE_RECORD_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+const ACTIVE_WORKERS_XLSX_HEADERS = [
+  'الكود الوظيفي',
+  'الاسم',
+  'القسم',
+  'الوظيفة',
+  'تاريخ البدء',
+  'الراتب',
+];
+
+function sanitizeXlsxFormulaString(value) {
+  const str = String(value ?? '');
+  if (!str) return '';
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
+function collectActiveWorkerRows(db) {
+  const people = db && Array.isArray(db.people) ? db.people : [];
+  const periods = db && Array.isArray(db.employmentPeriods) ? db.employmentPeriods : [];
+  const applications = db && Array.isArray(db.applications) ? db.applications : [];
+
+  const personById = new Map();
+  for (const person of people) {
+    if (person && person.id) {
+      personById.set(person.id, person);
+    }
+  }
+
+  const appById = new Map();
+  const appByPeriodId = new Map();
+  for (const appRec of applications) {
+    if (!appRec || appRec.archived) continue;
+    if (appRec.id) appById.set(appRec.id, appRec);
+    if (appRec.employmentPeriodId) appByPeriodId.set(appRec.employmentPeriodId, appRec);
+  }
+
+  const rows = [];
+  for (const period of periods) {
+    if (!period || period.archived || period.status !== 'نشط') continue;
+    const person = personById.get(period.personId);
+    if (person && person.archived) continue;
+
+    const linkedApp =
+      (period.applicationId ? appById.get(period.applicationId) : null) ||
+      appByPeriodId.get(period.id) ||
+      null;
+
+    const rawSalary =
+      period.monthlySalary !== undefined && period.monthlySalary !== null
+        ? period.monthlySalary
+        : linkedApp &&
+            linkedApp.monthlySalary !== undefined &&
+            linkedApp.monthlySalary !== null
+          ? linkedApp.monthlySalary
+          : '';
+    const salary =
+      typeof rawSalary === 'number' && Number.isFinite(rawSalary) ? rawSalary : '';
+
+    rows.push({
+      employeeCode:
+        typeof period.employeeCode === 'number' && Number.isFinite(period.employeeCode)
+          ? period.employeeCode
+          : '',
+      fullNameAr: person && typeof person.fullNameAr === 'string' ? person.fullNameAr : '',
+      department: typeof period.department === 'string' ? period.department : '',
+      jobTitle: typeof period.jobTitle === 'string' ? period.jobTitle : '',
+      startDate: period.startDateUnknown
+        ? ''
+        : typeof period.actualStartDate === 'string'
+          ? period.actualStartDate
+          : '',
+      salary,
+    });
+  }
+
+  rows.sort((a, b) => {
+    const codeDiff = (Number(a.employeeCode) || 0) - (Number(b.employeeCode) || 0);
+    if (codeDiff !== 0) return codeDiff;
+    return String(a.fullNameAr).localeCompare(String(b.fullNameAr), 'ar');
+  });
+
+  return rows;
+}
+
+function buildActiveWorkersXlsxBuffer(db) {
+  const rows = collectActiveWorkerRows(db);
+  const aoa = [
+    [...ACTIVE_WORKERS_XLSX_HEADERS],
+    ...rows.map((row) => [
+      row.employeeCode,
+      sanitizeXlsxFormulaString(row.fullNameAr),
+      sanitizeXlsxFormulaString(row.department),
+      sanitizeXlsxFormulaString(row.jobTitle),
+      sanitizeXlsxFormulaString(row.startDate),
+      row.salary,
+    ]),
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!views'] = [{ rightToLeft: true }];
+  ws['!cols'] = [
+    { wch: 16 },
+    { wch: 30 },
+    { wch: 20 },
+    { wch: 22 },
+    { wch: 15 },
+    { wch: 14 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views: [{ RTL: true }] };
+  XLSX.utils.book_append_sheet(wb, ws, 'العاملون الحاليون');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
+function formatLocalDateStamp(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+async function exportActiveWorkersXlsx(sm, showSaveDialogFn, ownerWindow) {
+  if (!sm) {
+    return { status: 'error', message: 'تعذر الوصول إلى وحدة التخزين.' };
+  }
+  const info = sm.getInfo();
+  if (info && info.isReadOnlyMode) {
+    return {
+      status: 'error',
+      message: 'التصدير معطّل في وضع القراءة فقط (نسخة للاطلاع).',
+    };
+  }
+  if (typeof showSaveDialogFn !== 'function') {
+    return { status: 'error', message: 'تعذر فتح نافذة حفظ الملف.' };
+  }
+
+  try {
+    const loaded = sm.loadDatabase();
+    const db = loaded && loaded.database ? loaded.database : {};
+    const rows = collectActiveWorkerRows(db);
+    const buffer = buildActiveWorkersXlsxBuffer(db);
+    const defaultDir =
+      typeof sm.getLastPrintedFolderPath === 'function'
+        ? sm.getLastPrintedFolderPath()
+        : info && info.dataFolderPath
+          ? info.dataFolderPath
+          : '';
+    const defaultFileName = `PRINTEX-Active-Workers-${formatLocalDateStamp()}.xlsx`;
+    const saveResult = await showSaveDialogFn(ownerWindow || undefined, {
+      title: 'تصدير العاملين الحاليين (Excel)',
+      defaultPath: defaultDir ? path.join(defaultDir, defaultFileName) : defaultFileName,
+      filters: [{ name: 'ملفات Excel', extensions: ['xlsx'] }],
+    });
+
+    if (!saveResult || saveResult.canceled || !saveResult.filePath) {
+      return { status: 'canceled' };
+    }
+
+    const rawTarget = String(saveResult.filePath);
+    const targetPath = rawTarget.toLowerCase().endsWith('.xlsx')
+      ? rawTarget
+      : `${rawTarget}.xlsx`;
+
+    atomicWriteBuffer(targetPath, buffer);
+    if (typeof sm.setLastPrintedFolderPath === 'function') {
+      sm.setLastPrintedFolderPath(path.dirname(targetPath));
+    }
+
+    return {
+      status: 'saved',
+      filePath: targetPath,
+      rowCount: rows.length,
+    };
+  } catch {
+    return {
+      status: 'error',
+      message: 'تعذر حفظ ملف Excel للعاملين الحاليين. تأكد من صلاحيات المجلد المختار.',
+    };
+  }
+}
+
+function stampLastBackupAt(sm, timestampIso = new Date().toISOString()) {
+  if (!sm) return null;
+  const info = sm.getInfo();
+  if (info && info.isReadOnlyMode) return null;
+  const safeIso =
+    typeof timestampIso === 'string' &&
+    timestampIso.trim() &&
+    !Number.isNaN(Date.parse(timestampIso.trim()))
+      ? timestampIso.trim()
+      : new Date().toISOString();
+  const loaded = sm.loadDatabase();
+  const db = loaded.database;
+  sm.saveDatabase({
+    ...db,
+    settings: {
+      ...db.settings,
+      lastBackupAt: safeIso,
+    },
+  });
+  return safeIso;
+}
+
+function runManualBackupWithStamp(sm, targetFolderPath, timestampIso) {
+  const result = createBackupZip(sm, targetFolderPath);
+  const lastBackupAt = stampLastBackupAt(sm, timestampIso);
+  return lastBackupAt ? { ...result, lastBackupAt } : result;
+}
+
+function runAutoDailyBackupWithStamp(sm, options, timestampIso) {
+  const result = runAutoDailyBackup(sm, options);
+  if (result && result.ran) {
+    const lastBackupAt = stampLastBackupAt(sm, timestampIso);
+    return lastBackupAt ? { ...result, lastBackupAt } : result;
+  }
+  return result;
+}
 
 function isAllowedAppNavigation(targetUrl, devUrl, distIndexPath) {
   try {
@@ -93,7 +323,7 @@ function createWindow() {
   });
 }
 
-async function createHiddenPrintWindow(formId, recordId) {
+async function createHiddenPrintWindow(formId, recordId, query) {
   if (!ALLOWED_FORM_IDS.has(formId) || !SAFE_RECORD_ID_RE.test(recordId)) {
     throw new Error('معرّف النموذج أو السجل غير صالح للطباعة.');
   }
@@ -123,7 +353,23 @@ async function createHiddenPrintWindow(formId, recordId) {
     }
   });
 
-  const hashRoute = `/print/${formId}/${encodeURIComponent(recordId)}`;
+  let hashRoute = `/print/${formId}/${encodeURIComponent(recordId)}`;
+  if (formId === 'docs-return' && query && typeof query === 'object') {
+    const params = new URLSearchParams();
+    if (query.receiverType === 'self' || query.receiverType === 'delegate') {
+      params.set('r', query.receiverType);
+    }
+    if (typeof query.delegateName === 'string' && query.delegateName.trim()) {
+      params.set('dn', query.delegateName.trim().slice(0, 120));
+    }
+    if (typeof query.delegateId === 'string' && query.delegateId.trim()) {
+      params.set('di', query.delegateId.trim().slice(0, 60));
+    }
+    const qs = params.toString();
+    if (qs) {
+      hashRoute += `?${qs}`;
+    }
+  }
   if (devUrl) {
     const urlObj = new URL(devUrl);
     urlObj.hash = `#${hashRoute}`;
@@ -867,6 +1113,7 @@ async function createHiddenReportPrintWindow(reportPayload) {
   return { printWin, tmpHtmlPath };
 }
 
+if (app && typeof app.whenReady === 'function') {
 app.whenReady().then(() => {
   // Deny all browser permission requests (camera, mic, geolocation, notifications, etc.)
   if (session.defaultSession) {
@@ -1154,7 +1401,7 @@ app.whenReady().then(() => {
     if (typeof targetFolderPath !== 'string' || !targetFolderPath.trim()) {
       throw new Error('يرجى اختيار مجلد صالح لحفظ النسخة الاحتياطية.');
     }
-    return createBackupZip(storageManager, targetFolderPath.trim());
+    return runManualBackupWithStamp(storageManager, targetFolderPath.trim());
   });
 
   ipcMain.handle('backup:inspect-dialog', async () => {
@@ -1207,7 +1454,7 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('backup:run-auto-daily', (_event, payload) => {
-    return runAutoDailyBackup(storageManager, {
+    return runAutoDailyBackupWithStamp(storageManager, {
       targetFolderPath:
         payload && typeof payload.targetFolderPath === 'string'
           ? payload.targetFolderPath
@@ -1231,7 +1478,11 @@ app.whenReady().then(() => {
     isPrintBusy = true;
     let printWin = null;
     try {
-      printWin = await createHiddenPrintWindow(formId, recordId);
+      printWin = await createHiddenPrintWindow(
+        formId,
+        recordId,
+        payload && typeof payload === 'object' ? payload.query : undefined
+      );
 
       const printers = await printWin.webContents.getPrintersAsync();
       if (!Array.isArray(printers) || printers.length === 0) {
@@ -1438,6 +1689,14 @@ app.whenReady().then(() => {
     });
   });
 
+  ipcMain.handle('export:workers-xlsx', () =>
+    exportActiveWorkersXlsx(
+      storageManager,
+      dialog.showSaveDialog.bind(dialog),
+      mainWindow
+    )
+  );
+
   // Report Direct Print & PDF Export IPCs (available in Read-Only mode too)
   ipcMain.handle('print:report', async (_event, payload) => {
     if (isPrintBusy) {
@@ -1598,3 +1857,13 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
+}
+
+module.exports = {
+  ACTIVE_WORKERS_XLSX_HEADERS,
+  buildActiveWorkersXlsxBuffer,
+  exportActiveWorkersXlsx,
+  stampLastBackupAt,
+  runManualBackupWithStamp,
+  runAutoDailyBackupWithStamp,
+};

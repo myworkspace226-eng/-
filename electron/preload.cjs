@@ -36,4 +36,6 @@ contextBridge.exposeInMainWorld('printexAPI', {
     ipcRenderer.invoke('print:report', payload),
   exportReportPdf: (payload) =>
     ipcRenderer.invoke('print:report-pdf', payload),
+  exportActiveWorkersXlsx: () =>
+    ipcRenderer.invoke('export:workers-xlsx'),
 });

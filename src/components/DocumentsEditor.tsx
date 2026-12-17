@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Edit3,
   Eye,
+  FileCheck2,
   FileWarning,
   Image as ImageIcon,
   Save,
@@ -10,10 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ApplicationRecord,
   AttachmentRecord,
   AuditLogRecord,
+  DocsMode,
+  DocsModeAction,
   DocumentChecklistItem,
   GenderType,
+  PersonRecord,
   PrintexDatabase,
 } from '../types/hr';
 import { compressImageToJpeg } from '../utils/imageCompression';
@@ -22,8 +28,25 @@ import {
   generateId,
   isMaleOnlyDoc,
 } from '../utils/validation';
-import { storageService } from '../services/storageService';
+import { resolvePersonGender } from '../utils/printFormatters';
+import {
+  getApplicableDocItemsByNationality,
+  storageService,
+} from '../services/storageService';
 import { AR } from '../strings/ar';
+
+export type { DocsMode, DocsModeAction };
+export { getApplicableDocItemsByNationality };
+
+export function resolveDocsMode(
+  current: DocsMode,
+  action: DocsModeAction
+): DocsMode {
+  if (action === 'close') return 'closed';
+  if (action === 'view') return current === 'view' ? 'closed' : 'view';
+  if (action === 'edit') return current === 'edit' ? 'closed' : 'edit';
+  return 'closed';
+}
 
 export const MAX_ATTACHMENT_INPUT_BYTES = 15 * 1024 * 1024;
 
@@ -263,18 +286,19 @@ export function applyApplicationDocumentsUpdate(
   }
 
   const person = db.people.find((p) => p.id === app.personId);
+  const applicableDocLabels = getApplicableDocItemsByNationality(person, db.settings);
   const checklistOptions: NormalizeChecklistOptions = {
-    gender: person?.gender,
+    gender: person ? resolvePersonGender(person) : undefined,
     maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
   };
 
   const normalizedOldChecklist = normalizeDocumentsChecklist(
-    db.settings.documentItems,
+    applicableDocLabels,
     app.documentsChecklist,
     checklistOptions
   );
   const normalizedNextChecklist = normalizeDocumentsChecklist(
-    db.settings.documentItems,
+    applicableDocLabels,
     input.checklist,
     checklistOptions
   ).map((item) => ({
@@ -550,7 +574,7 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
               onClick={onCancel}
               className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded transition-colors"
             >
-              {AR.workflow.docsHideButton}
+              {AR.workflow.docsCloseEditButton}
             </button>
           )}
         </div>
@@ -868,6 +892,14 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
 
           {!isReadOnly && onSave && (
             <div className="flex flex-wrap items-center justify-end gap-2">
+              {!hasUnsavedChanges && (
+                <span
+                  data-docs-save-hint="true"
+                  className="text-[11px] text-slate-500"
+                >
+                  {AR.workflow.docsSaveDisabledHint}
+                </span>
+              )}
               {onCancel && (
                 <button
                   type="button"
@@ -918,5 +950,455 @@ export const DocumentsEditor: React.FC<DocumentsEditorProps> = ({
         </div>
       )}
     </section>
+  );
+};
+
+export interface ApplicationDocsCardProps {
+  db: PrintexDatabase;
+  application: ApplicationRecord;
+  person: PersonRecord;
+  isReadOnly: boolean;
+  onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
+  mode?: DocsMode;
+  initialDocsMode?: DocsMode;
+  onModeAction?: (action: DocsModeAction) => void;
+  showViewButton?: boolean;
+  onPreviewAttachment?: (attachment: AttachmentRecord) => void;
+}
+
+export const ApplicationDocsCard: React.FC<ApplicationDocsCardProps> = ({
+  db,
+  application,
+  person,
+  isReadOnly,
+  onCommitDatabase,
+  mode: controlledMode,
+  initialDocsMode = 'closed',
+  onModeAction,
+  showViewButton = true,
+  onPreviewAttachment,
+}) => {
+  const [internalMode, setInternalMode] = useState<DocsMode>(initialDocsMode);
+  const mode: DocsMode = controlledMode ?? internalMode;
+
+  const personGender = resolvePersonGender(person);
+  const applicableDocLabels = useMemo(
+    () => getApplicableDocItemsByNationality(person, db.settings),
+    [
+      person.nationalityType,
+      db.settings.documentItems,
+      db.settings.foreignDocumentItems,
+    ]
+  );
+
+  const normalizedChecklist = useMemo(
+    () =>
+      normalizeDocumentsChecklist(applicableDocLabels, application.documentsChecklist, {
+        gender: personGender,
+        maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
+      }),
+    [
+      applicableDocLabels,
+      application.documentsChecklist,
+      personGender,
+      db.settings.maleOnlyDocLabels,
+    ]
+  );
+
+  const applicableChecklist = useMemo(
+    () =>
+      applicableDocumentItems(normalizedChecklist, personGender, db.settings).filter(
+        (item) => item.status !== 'غير منطبق'
+      ),
+    [normalizedChecklist, personGender, db.settings]
+  );
+
+  const presentCount = useMemo(
+    () => applicableChecklist.filter((item) => item.status === 'موجود').length,
+    [applicableChecklist]
+  );
+
+  const attachments = useMemo(
+    () => (Array.isArray(application.attachments) ? application.attachments : []),
+    [application.attachments]
+  );
+
+  const [draftChecklist, setDraftChecklist] = useState<DocumentChecklistItem[]>(
+    () => normalizedChecklist
+  );
+  const [markedForDeleteIds, setMarkedForDeleteIds] = useState<string[]>([]);
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const [isCompressing, setIsCompressing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [viewPreview, setViewPreview] = useState<{
+    fileName: string;
+    dataUrl: string;
+  } | null>(null);
+  const [viewPreviewError, setViewPreviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraftChecklist(normalizedChecklist);
+    if (mode !== 'edit') {
+      setMarkedForDeleteIds([]);
+      setPendingAttachments([]);
+      setSaveError(null);
+      setSavedMsg(null);
+    }
+  }, [mode, normalizedChecklist]);
+
+  useEffect(() => {
+    setMarkedForDeleteIds([]);
+    setPendingAttachments([]);
+    setSaveError(null);
+    setSavedMsg(null);
+    setViewPreview(null);
+    setViewPreviewError(null);
+  }, [application.id]);
+
+  useEffect(() => {
+    if (controlledMode === undefined) {
+      setInternalMode(initialDocsMode);
+    }
+  }, [application.id, initialDocsMode, controlledMode]);
+
+  const resetDraft = () => {
+    setDraftChecklist(normalizedChecklist);
+    setMarkedForDeleteIds([]);
+    setPendingAttachments([]);
+    setSaveError(null);
+    setSavedMsg(null);
+  };
+
+  const dispatchAction = (action: DocsModeAction) => {
+    const nextMode = resolveDocsMode(mode, action);
+    if (mode === 'edit' || nextMode === 'edit') {
+      resetDraft();
+    }
+    if (onModeAction) {
+      onModeAction(action);
+    } else {
+      setInternalMode(nextMode);
+    }
+  };
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (markedForDeleteIds.length > 0 || pendingAttachments.length > 0) {
+      return true;
+    }
+    const normalizedDraft = normalizeDocumentsChecklist(
+      applicableDocLabels,
+      draftChecklist,
+      {
+        gender: personGender,
+        maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
+      }
+    ).map((item) => ({
+      ...item,
+      note: item.note.trim(),
+    }));
+    return summarizeDocumentsChanges(
+      normalizedChecklist,
+      normalizedDraft,
+      attachments,
+      attachments
+    ).changed;
+  }, [
+    markedForDeleteIds,
+    pendingAttachments,
+    applicableDocLabels,
+    draftChecklist,
+    personGender,
+    db.settings.maleOnlyDocLabels,
+    normalizedChecklist,
+    attachments,
+  ]);
+
+  const handleSave = async () => {
+    if (isReadOnly || isSaving || isCompressing) return;
+    setIsSaving(true);
+    setSaveError(null);
+    setSavedMsg(null);
+    try {
+      const now = new Date().toISOString();
+      const markedSet = new Set(markedForDeleteIds);
+      const remainingExisting = attachments.filter((att) => !markedSet.has(att.id));
+      const toRemove = attachments.filter((att) => markedSet.has(att.id));
+
+      const newlySaved: AttachmentRecord[] = [];
+      for (const pending of pendingAttachments) {
+        const stored = await storageService.saveAttachment(
+          pending.fileName,
+          pending.dataUrl
+        );
+        newlySaved.push({
+          id: pending.id,
+          fileName: pending.fileName,
+          relativePath: stored.relativePath,
+          mimeType: 'image/jpeg',
+          sizeBytes: stored.sizeBytes,
+          addedAt: now,
+        });
+      }
+
+      const remainingPathSet = new Set(
+        remainingExisting.map((att) => att.relativePath)
+      );
+      for (const removedAtt of toRemove) {
+        if (!remainingPathSet.has(removedAtt.relativePath)) {
+          await deleteAttachmentFileBridge(removedAtt.relativePath, application.id);
+        }
+      }
+
+      const nextAttachments = [...remainingExisting, ...newlySaved];
+      const { nextDb } = applyApplicationDocumentsUpdate(db, {
+        applicationId: application.id,
+        checklist: draftChecklist,
+        nextAttachments,
+      });
+      await onCommitDatabase(nextDb);
+
+      setPendingAttachments([]);
+      setMarkedForDeleteIds([]);
+      setSavedMsg(AR.workflow.docsSavedNotice);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : AR.hiring.errors.saveFallback
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleOpenAttachment = async (att: AttachmentRecord) => {
+    if (onPreviewAttachment) {
+      onPreviewAttachment(att);
+      return;
+    }
+    setViewPreviewError(null);
+    try {
+      const dataUrl = await storageService.readAttachment(att.relativePath);
+      if (!dataUrl) {
+        setViewPreviewError(
+          `${AR.people.profile.attachmentNotFoundPrefix} ${att.fileName}`
+        );
+        return;
+      }
+      setViewPreview({ fileName: att.fileName, dataUrl });
+    } catch {
+      setViewPreviewError(
+        `${AR.people.profile.attachmentNotFoundPrefix} ${att.fileName}`
+      );
+    }
+  };
+
+  const isForeign = person.nationalityType === 'foreign';
+
+  return (
+    <div
+      data-docs-card="true"
+      data-application-id={application.id}
+      data-docs-mode={mode}
+      className="bg-white border border-slate-300 rounded-md p-3.5 space-y-2.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <FileCheck2 className="w-4 h-4 text-[#14476B] shrink-0" />
+          <h4 className="font-bold text-slate-900">{AR.workflow.docsCardTitle}</h4>
+          <span className="px-2 py-0.5 text-[11px] font-semibold rounded border border-slate-200 bg-slate-100 text-slate-700">
+            {isForeign ? AR.workflow.docsForeignBadge : AR.workflow.docsEgyptianBadge}
+          </span>
+          <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
+            ({presentCount}/{applicableChecklist.length}) ·{' '}
+            {AR.people.profile.toggleAttachmentsPrefix} ({attachments.length})
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {showViewButton && (
+            <button
+              type="button"
+              data-docs-toggle="view"
+              onClick={() => dispatchAction('view')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded border transition-colors ${
+                mode === 'view'
+                  ? 'bg-slate-800 text-white border-slate-800'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>
+                {mode === 'view'
+                  ? AR.workflow.docsHideViewButton
+                  : AR.workflow.docsViewButton}
+              </span>
+            </button>
+          )}
+          {!isReadOnly && (
+            <button
+              type="button"
+              data-docs-toggle="edit"
+              onClick={() => dispatchAction('edit')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded border transition-colors ${
+                mode === 'edit'
+                  ? 'bg-[#14476B] text-white border-[#14476B]'
+                  : 'bg-slate-50 text-[#14476B] border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>
+                {mode === 'edit'
+                  ? AR.workflow.docsCloseEditButton
+                  : AR.workflow.docsEditButton}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {mode === 'view' && (
+        <div
+          data-docs-view="true"
+          className="pt-2 border-t border-slate-200 space-y-2.5"
+        >
+          {viewPreviewError && (
+            <div className="p-2 bg-red-50 border border-red-200 rounded text-xs text-red-800">
+              {viewPreviewError}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-xs">
+            {normalizedChecklist.map((doc) => {
+              const isFemaleNotApplicable =
+                (personGender === 'أنثى' && isMaleOnlyDoc(doc.label, db.settings)) ||
+                doc.status === 'غير منطبق';
+              return (
+                <div
+                  key={doc.key}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1 border rounded ${
+                    isFemaleNotApplicable
+                      ? 'bg-slate-100 border-slate-200 text-slate-500'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`truncate ${
+                      isFemaleNotApplicable ? 'text-slate-500' : 'text-slate-800'
+                    }`}
+                  >
+                    {doc.label}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border shrink-0 ${
+                      isFemaleNotApplicable
+                        ? 'bg-slate-200 text-slate-600 border-slate-300'
+                        : doc.status === 'موجود'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    {isFemaleNotApplicable
+                      ? AR.hiring.docStatusNotApplicableFemale
+                      : doc.status}
+                    {!isFemaleNotApplicable && doc.note ? ` (${doc.note})` : ''}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {attachments.map((att) => (
+                <button
+                  key={att.id}
+                  type="button"
+                  onClick={() => handleOpenAttachment(att)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#14476B] bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 transition-colors"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>{att.fileName}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {mode === 'edit' && (
+        <div data-docs-edit="true" className="pt-2 border-t border-slate-200">
+          <DocumentsEditor
+            mode="standalone-edit"
+            title={AR.workflow.docsEditButton}
+            documentItems={applicableDocLabels}
+            checklist={draftChecklist}
+            onChecklistChange={(nextChecklist) => {
+              setDraftChecklist(nextChecklist);
+              setSavedMsg(null);
+              setSaveError(null);
+            }}
+            gender={personGender || ''}
+            maleOnlyDocLabels={db.settings.maleOnlyDocLabels}
+            existingAttachments={attachments}
+            markedForDeleteIds={markedForDeleteIds}
+            onToggleDeleteExistingAttachment={(attachmentId) => {
+              setMarkedForDeleteIds((prev) =>
+                prev.includes(attachmentId) ? prev : [...prev, attachmentId]
+              );
+              setSavedMsg(null);
+              setSaveError(null);
+            }}
+            pendingAttachments={pendingAttachments}
+            onAddPendingAttachments={(added) => {
+              setPendingAttachments((prev) => [...prev, ...added]);
+              setSavedMsg(null);
+              setSaveError(null);
+            }}
+            onRemovePendingAttachment={(pendingId) => {
+              setPendingAttachments((prev) =>
+                prev.filter((item) => item.id !== pendingId)
+              );
+              setSavedMsg(null);
+              setSaveError(null);
+            }}
+            isReadOnly={isReadOnly}
+            isCompressing={isCompressing}
+            onCompressingChange={setIsCompressing}
+            onSave={handleSave}
+            onCancel={() => dispatchAction('close')}
+            isSaving={isSaving}
+            saveError={saveError}
+            saveSuccessMessage={savedMsg}
+            hasUnsavedChanges={hasUnsavedChanges}
+          />
+        </div>
+      )}
+
+      {viewPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-3xl max-h-[90vh] bg-white border border-slate-300 rounded-md shadow-xl flex flex-col overflow-hidden">
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-900 truncate">
+                {AR.workflow.docsPreviewTitle}: {viewPreview.fileName}
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewPreview(null)}
+                className="p-1 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-auto flex items-center justify-center bg-slate-100">
+              <img
+                src={viewPreview.dataUrl}
+                alt={viewPreview.fileName}
+                className="max-w-full max-h-[75vh] object-contain rounded border border-slate-300 bg-white"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 };

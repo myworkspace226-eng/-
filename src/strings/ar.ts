@@ -38,6 +38,8 @@ export const AR = {
       readOnlyMode:
         'وضع الاطلاع فقط مفعّل — التعديل والإضافة غير متاحين في هذه النسخة.',
     },
+    backupReminderBellTitlePrefix: 'تذكير: النسخة الاحتياطية متأخرة بـ',
+    backupReminderBellTitleSuffix: 'يوم — اضغط لفتح إعدادات النسخ الاحتياطي',
   },
 
   splash: {
@@ -363,9 +365,16 @@ export const AR = {
     kindConfirmButton: 'تأكيد التعديل',
     kindConfirmHint: 'تأكيد تغيير نوع التعيين وتسجيله في سجل التعديلات؟',
     kindAuditFieldName: 'نوع التعيين',
+    docsCardTitle: 'مسوغات التعيين والمرفقات',
+    docsViewButton: 'عرض المسوغات (قراءة)',
+    docsHideViewButton: 'إخفاء العرض',
     docsEditButton: 'تعديل المسوغات',
+    docsCloseEditButton: 'إغلاق التعديل',
     docsHideButton: 'إخفاء المسوغات',
     docsSaveButton: 'حفظ تعديل المسوغات',
+    docsSaveDisabledHint: 'عدّل أي بند أولًا لتفعيل الحفظ',
+    docsEgyptianBadge: 'قائمة المصريين',
+    docsForeignBadge: 'قائمة الأجانب',
     docsSavedNotice: 'تم حفظ تعديلات المسوغات والمرفقات بنجاح.',
     docsAuditFieldName: 'مسوغات التعيين',
     docsDeleteConfirmPrefix: 'هل أنت متأكد من حذف المرفق',
@@ -385,6 +394,7 @@ export const AR = {
     filters: {
       all: 'الكل',
       active: 'على رأس العمل الآن',
+      missingDocs: 'مسوغات ناقصة',
       newApps: 'طلبات جديدة',
       approvedApps: 'طلبات معتمدة',
       returning: 'عائدون — أكثر من فترة',
@@ -434,6 +444,17 @@ export const AR = {
       missingDataBadge: 'بيانات ناقصة',
       missingTooltipPrefix: 'ينقص:',
     },
+    missingDocsTable: {
+      title: 'كشف متابعة المسوغات الناقصة',
+      subtitle: 'العاملون على رأس العمل حاليًا الذين لديهم بنود مسوغات ناقصة وفقًا للجنسية والنوع.',
+      colCode: 'الكود الوظيفي',
+      colName: 'الاسم',
+      colCount: 'عدد الناقص',
+      colItems: 'البنود الناقصة',
+      emptyTitle: 'لا توجد مسوغات ناقصة',
+      emptyHint: 'جميع العاملين على رأس العمل حاليًا استكملوا المسوغات المنطبقة عليهم.',
+      itemUnit: 'بند',
+    },
     profile: {
       backToList: 'العودة إلى القائمة',
       editBasicInfo: 'تعديل البيانات',
@@ -477,6 +498,7 @@ export const AR = {
       periodsColStatus: 'الحالة',
       periodsColAction: 'إجراء',
       endServiceButton: 'إنهاء خدمة',
+      docsReturnButton: 'إقرار استلام المستندات',
       startDateUnknownTag: 'غير محدد مسبقًا',
 
       appsSectionTitle: 'طلبات التوظيف',
@@ -546,10 +568,43 @@ export const AR = {
         exitDateRequired: 'تاريخ انتهاء الخدمة مطلوب.',
         banReasonRequired: 'يجب كتابة سبب الحظر عند تفعيل خيار الحظر.',
         submitButton: 'تأكيد إنهاء الخدمة',
+        savedSuccessTitle: 'تم تسجيل إنهاء الخدمة بنجاح',
+        savedSuccessHint: 'يمكنك الآن طباعة إقرار استلام المستندات الأصلية للعامل أو إغلاق النافذة.',
       },
 
       deletePersonButton: 'حذف هذا الشخص',
+      editJobButton: 'تعديل بيانات التعيين',
       deleteAppButton: 'حذف هذا الطلب',
+      editJobModal: {
+        title: 'تعديل بيانات التعيين',
+        subtitle:
+          'يُطبّق التعديل على هذا الطلب وفترته المرتبطة فقط دون التأثير على أي طلب آخر، ويُسجّل كل تغيير في سجل التعديلات.',
+        category: 'الفئة',
+        department: 'القسم',
+        jobTitle: 'الوظيفة',
+        practicalTest: 'الاختبار العملي',
+        approvalDate: 'تاريخ الموافقة',
+        readOnlyError: 'وضع القراءة فقط — لا يمكن تعديل بيانات التعيين.',
+        requiredDeptError: 'القسم مطلوب للطلبات المعتمدة أو التي بدأت العمل.',
+        requiredJobError: 'الوظيفة مطلوبة للطلبات المعتمدة أو التي بدأت العمل.',
+        requiredApprovalDateError: 'تاريخ الموافقة مطلوب للطلبات المعتمدة أو التي بدأت العمل.',
+        invalidDeptError: 'القسم غير موجود في قائمة الأقسام المعتمدة بالإعدادات.',
+        invalidJobError: 'الوظيفة غير موجودة في قائمة الوظائف المعتمدة بالإعدادات.',
+        invalidCategoryError: 'قيمة الفئة غير صالحة (المتاح: عامل أو موظف).',
+        invalidPracticalTestError:
+          'قيمة الاختبار العملي غير صالحة (المتاح: تم أو غير مطلوب).',
+        invalidDateError: 'تاريخ الموافقة غير صالح. يرجى إدخال تاريخ حقيقي بصيغة YYYY-MM-DD.',
+        noChangesHint: 'لم يتم إجراء أي تغيير على البيانات.',
+        legacyValueWarning:
+          'القيمة المحفوظة سابقًا غير موجودة حاليًا في الإعدادات — اختر قيمة معتمدة لتعديلها:',
+        auditFields: {
+          category: 'الفئة',
+          department: 'القسم',
+          jobTitle: 'الوظيفة',
+          practicalTest: 'الاختبار العملي',
+          approvalDate: 'تاريخ الموافقة',
+        },
+      },
       trashedCodeTooltipPrefix:
         'تنبيه: هذا الكود كان مستخدمًا سابقًا لسجل موجود في سلة المحذوفات:',
       deleteModal: {
@@ -758,10 +813,17 @@ export const AR = {
     rehireGapAuditField: 'مدة الانقطاع للعودة (شهور)',
     maleOnlyDocsTitle: 'بنود مسوغات التعيين (تحديد البنود الخاصة بالذكور فقط)',
     maleOnlyDocsHint:
-      'البنود المحددة هنا تُقفل تلقائيًا وتُعرض كـ«غير منطبق — إناث» عند قيد متقدمة أنثى ولا تُحسب ضمن المسوغات الناقصة.',
+      'البنود المحددة بـ«للذكور فقط» تُقفل تلقائيًا وتُعرض كـ«غير منطبق — إناث» عند قيد متقدمة أنثى ولا تُحسب ضمن المسوغات الناقصة.',
     maleOnlyDocCheckboxLabel: 'للذكور فقط',
     maleOnlyDocsEmptyList: 'لا توجد بنود مسوغات معرّفة حاليًا.',
     maleOnlyDocsSavedNotice: 'تم تحديث قائمة البنود الخاصة بالذكور فقط.',
+    egyptianDocsTitle: 'بنود مسوغات المصريين',
+    egyptianDocsHint:
+      'تُطبّق تلقائيًا على الطلبات والاستيراد للمتقدمين المصريين (حاملي الرقم القومي). التعديل هنا لا يمس قائمة الأجانب.',
+    foreignDocsTitle: 'بنود مسوغات الأجانب',
+    foreignDocsHint:
+      'تُطبّق تلقائيًا على الطلبات والاستيراد للمتقدمين الأجانب (جواز سفر + دولة إصدار). عند عرض أو تحرير ملف أجنبي قديم تُطبّع قائمة المسوغات مع الإبقاء على المرفقات دون مساس.',
+    docsListSavedNotice: 'تم حفظ تحديث قائمة بنود المسوغات.',
   },
 
   dataControl: {
@@ -825,6 +887,18 @@ export const AR = {
     autoBackupLastDatePrefix: 'آخر تصدير يومي:',
     autoBackupSuccessPrefix: 'تم التصدير اليومي بنجاح:',
 
+    backupReminderTitle: 'تذكير النسخ الاحتياطي',
+    backupReminderHint: 'يظهر جرس تنبيه أحمر في الشريط العلوي فقط عند تجاوز المدة المحددة دون أخذ نسخة احتياطية.',
+    backupReminderDaysLabel: 'مدة التذكير (بالأيام):',
+    backupReminderRangeHint: 'من 1 إلى 30 يومًا',
+    backupReminderSaveButton: 'حفظ المدة',
+    backupReminderSavedNotice: 'تم حفظ مدة تذكير النسخ الاحتياطي بنجاح.',
+    backupReminderInvalidError: 'أدخل عدد أيام صحيحًا من 1 إلى 30.',
+    lastBackupPrefix: 'آخر نسخة: من',
+    lastBackupDaysSuffix: 'يوم',
+    lastBackupNever: 'آخر نسخة: لم يتم أخذ نسخة احتياطية بعد',
+    lastBackupOverduePrefix: 'متأخرة',
+
     wipeTitle: 'مسح كل البيانات',
     wipeHint:
       'يمسح البيانات الحالية داخل مجلد البيانات فقط (data.json و.bak والمرفقات) ويعيد التطبيق فارغًا. لا يلمس أي نسخة احتياطية خارجية.',
@@ -869,6 +943,12 @@ export const AR = {
       foreign: 'أجنبي',
     },
     exportExcel: 'تصدير Excel',
+    exportActiveWorkersExcel: 'تصدير العاملين الحاليين (Excel)',
+    exportingActiveWorkers: 'جاري التصدير...',
+    exportActiveWorkersSavedPrefix: 'تم تصدير ملف العاملين الحاليين بنجاح:',
+    exportActiveWorkersRowsSuffix: 'عامل',
+    exportReadOnlyError: 'التصدير معطّل في وضع القراءة فقط (نسخة للاطلاع).',
+    exportDesktopOnlyError: 'تصدير ملف العاملين (Excel) متاح في تطبيق سطح المكتب (Electron) فقط.',
     printButton: 'طباعة',
     savePdfButton: 'حفظ PDF',
     preparingPrint: 'جاري تجهيز الطباعة...',
@@ -1015,7 +1095,7 @@ export const AR = {
   },
 
   forms: {
-    versionLabel: '1.8.1',
+    versionLabel: '1.8.4',
     currencyWord: 'جنيه مصري',
     phonePrefix: 'هاتف:',
     continuationBadge: 'تابع',
@@ -1207,6 +1287,46 @@ export const AR = {
     hardDeleteConfirmButton: 'حذف نهائي لا رجعة فيه',
     hardDeleteSuccessPrefix: 'تم الحذف النهائي بنجاح',
     hardDeleteFilesSuffix: 'ملف مرفق من القرص.',
+  },
+
+  docsReturn: {
+    title: 'إقرار باستلام المستندات الأصلية',
+    modalTitle: 'إقرار استلام المستندات',
+    receiverQuestion: 'الاستلام بواسطة:',
+    receiverSelf: 'العامل نفسه',
+    receiverDelegate: 'مفوّض عنه',
+    delegateNameLabel: 'اسم المفوّض/ة *',
+    delegateNamePlaceholder: 'اكتب الاسم الرباعي للمفوّض/ة...',
+    delegateIdLabel: 'الرقم القومي / جواز السفر للمفوّض/ة *',
+    delegateIdPlaceholder: 'أدخل رقم البطاقة أو الجواز...',
+    delegateRequiredError: 'يجب إدخال اسم المفوّض/ة ورقم البطاقة القومية أو جواز السفر قبل الطباعة.',
+    printButton: 'طباعة الإقرار',
+    reprintButton: 'إعادة طباعة الإقرار',
+    printingButton: 'جاري تجهيز الطباعة...',
+    printedSuccess: 'تم إرسال الإقرار إلى الطابعة بنجاح.',
+    alreadyRecordedPrefix: 'تم تسجيل هذا الإقرار مسبقًا بتاريخ',
+    alreadyRecordedHint: '— إعادة الطباعة تعرض البيانات المحفوظة كما هي دون إنشاء سجل جديد.',
+    readOnlyPrintHint: 'وضع القراءة فقط: الطباعة مسموحة، ولن يتم حفظ سجل استلام جديد في قاعدة البيانات.',
+    readOnlyError: 'التطبيق في وضع القراءة فقط — لا يمكن إنشاء أو تعديل سجل استلام المستندات.',
+    periodNotFoundError: 'لم يتم العثور على فترة العمل المطلوبة.',
+    periodNotEndedError: 'إقرار استلام المستندات متاح لفترات العمل المنتهية فقط.',
+    invalidReceiverError: 'نوع المستلم غير صالح.',
+    languageBadgeAr: 'النسخة العربية (مصري)',
+    languageBadgeEn: 'النسخة الإنجليزية (أجنبي)',
+    buildIntro: (v: {
+      fullNameAr: string;
+      employeeCode: string | number;
+      idNumber: string;
+    }): string =>
+      `أنا الموقع أدناه: الاسم: ${v.fullNameAr} — الكود الوظيفي: ${v.employeeCode} — الرقم القومي / جواز السفر: ${v.idNumber}`,
+    buildBody1: (v: { companyNameAr: string; exitDate: string }): string =>
+      `أُقر وأنا بكامل أهليتي أنني استلمت اليوم من شركة ${v.companyNameAr} جميع المستندات والأوراق الأصلية التي كنت قد أودعتها لدى الشركة بمناسبة التحاقي بالعمل بها، كاملةً وبحالة سليمة كما سلّمتها، وذلك عند انتهاء خدمتي في ${v.exitDate}.`,
+    body2:
+      'وأُقر بأن ذمة الشركة قد برئت تمامًا من أي مستندات أو أوراق تخصني، وأنه لا يحق لي الرجوع عليها بأي مطالبة بشأنها مستقبلًا.',
+    buildDelegateLine: (delegateName: string, delegateId: string): string =>
+      `وقد تم الاستلام بواسطة المفوّض/ة: الاسم ${delegateName} — الرقم القومي / الجواز ${delegateId} بتفويض مني، ويُعتبر استلامه بمثابة استلامي الشخصي.`,
+    buildFooterLine: (today: string): string =>
+      `توقيع العامل / المفوّض: .................... — توقيع مسؤول الموارد البشرية: .................... — التاريخ: ${today}`,
   },
 } as const;
 

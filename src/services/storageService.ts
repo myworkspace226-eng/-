@@ -1,14 +1,20 @@
 import {
+  AppSettings,
   AutoBackupResult,
   BackupCreateResult,
   BackupInspectionResult,
+  BackupReminderStatus,
   CustomField,
   CustomFieldType,
   CustomSection,
   CustomSectionColumns,
+  DocsReturnReceiverType,
+  DocumentChecklistItem,
+  ExportWorkersXlsxResult,
   FormId,
   LoadDatabaseResult,
   MoveDataFolderResult,
+  PersonRecord,
   PrintActionResult,
   PrintTheme,
   PrintexDatabase,
@@ -312,9 +318,113 @@ export function sanitizeCustomValues(input?: unknown): Record<string, string> {
 }
 
 export const DEFAULT_REHIRE_GAP_MONTHS = 6;
+export const DEFAULT_FOREIGN_DOCUMENT_ITEMS: readonly string[] = ['جواز السفر'];
 export const DEFAULT_MALE_ONLY_DOC_LABELS: readonly string[] = [
   'الموقف من التجنيد (للذكور)',
 ];
+
+export function sanitizeForeignDocumentItems(input?: unknown): string[] {
+  if (!Array.isArray(input)) {
+    return [...DEFAULT_FOREIGN_DOCUMENT_ITEMS];
+  }
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const item of input) {
+    const trimmed = typeof item === 'string' ? item.trim().slice(0, 120) : '';
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      clean.push(trimmed);
+    }
+  }
+  return clean.length > 0 ? clean : [...DEFAULT_FOREIGN_DOCUMENT_ITEMS];
+}
+
+export function getApplicableDocItemsByNationality(
+  person?: Pick<PersonRecord, 'nationalityType'> | null,
+  settings?: Pick<AppSettings, 'documentItems' | 'foreignDocumentItems'> | null
+): string[] {
+  if (person?.nationalityType === 'foreign') {
+    return sanitizeForeignDocumentItems(settings?.foreignDocumentItems);
+  }
+  return Array.isArray(settings?.documentItems) ? [...settings.documentItems] : [];
+}
+
+export function normalizeForeignApplicationChecklists(
+  db: PrintexDatabase
+): PrintexDatabase {
+  if (!Array.isArray(db.applications) || !Array.isArray(db.people)) {
+    return db;
+  }
+  const foreignItems = sanitizeForeignDocumentItems(db.settings?.foreignDocumentItems);
+  const maleOnlySet = new Set(
+    sanitizeMaleOnlyDocLabels(db.settings?.maleOnlyDocLabels)
+  );
+  const personById = new Map(db.people.map((p) => [p.id, p]));
+
+  let didChange = false;
+  const nextApplications = db.applications.map((app) => {
+    const person = personById.get(app.personId);
+    if (!person || person.nationalityType !== 'foreign') {
+      return app;
+    }
+    const source = Array.isArray(app.documentsChecklist)
+      ? app.documentsChecklist
+      : [];
+    const isFemale = person.gender === 'أنثى';
+    const normalized: DocumentChecklistItem[] = foreignItems.map((label, idx) => {
+      const expectedKey = `doc_${idx}`;
+      const matched =
+        source.find((item) => item && String(item.label || '').trim() === label) ||
+        source.find(
+          (item) =>
+            item &&
+            item.key === expectedKey &&
+            (!item.label || String(item.label).trim() === label)
+        );
+      let status: DocumentChecklistItem['status'];
+      if (isFemale && maleOnlySet.has(label)) {
+        status = 'غير منطبق';
+      } else if (!person.gender && matched?.status === 'غير منطبق') {
+        status = 'غير منطبق';
+      } else {
+        status = matched?.status === 'موجود' ? 'موجود' : 'ناقص';
+      }
+      const note =
+        typeof matched?.note === 'string' ? matched.note.slice(0, 200) : '';
+      return { key: expectedKey, label, status, note };
+    });
+
+    const isIdentical =
+      source.length === normalized.length &&
+      normalized.every((item, idx) => {
+        const prev = source[idx];
+        return (
+          prev &&
+          prev.key === item.key &&
+          prev.label === item.label &&
+          prev.status === item.status &&
+          (prev.note || '') === item.note
+        );
+      });
+
+    if (isIdentical) {
+      return app;
+    }
+    didChange = true;
+    return {
+      ...app,
+      documentsChecklist: normalized,
+    };
+  });
+
+  if (!didChange) {
+    return db;
+  }
+  return {
+    ...db,
+    applications: nextApplications,
+  };
+}
 
 export function sanitizeMaleOnlyDocLabels(input?: unknown): string[] {
   if (!Array.isArray(input)) {
@@ -341,6 +451,111 @@ export function sanitizeRehireGapMonths(value: unknown): number {
         : Number.NaN;
   if (!Number.isFinite(num)) return DEFAULT_REHIRE_GAP_MONTHS;
   return Math.min(24, Math.max(1, Math.round(num)));
+}
+
+export const DEFAULT_BACKUP_REMINDER_DAYS = 3;
+export const MIN_BACKUP_REMINDER_DAYS = 1;
+export const MAX_BACKUP_REMINDER_DAYS = 30;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export function sanitizeReminderDays(value: unknown): number {
+  const num =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value.trim())
+        : Number.NaN;
+  if (!Number.isFinite(num)) return DEFAULT_BACKUP_REMINDER_DAYS;
+  return Math.min(
+    MAX_BACKUP_REMINDER_DAYS,
+    Math.max(MIN_BACKUP_REMINDER_DAYS, Math.round(num))
+  );
+}
+
+export function validateReminderDays(
+  value: unknown
+): { ok: true; value: number } | { ok: false; error: string } {
+  const raw =
+    typeof value === 'string'
+      ? value.trim()
+      : typeof value === 'number'
+        ? String(value)
+        : '';
+  if (!raw) {
+    return { ok: false, error: AR.dataControl.backupReminderInvalidError };
+  }
+  const num = Number(raw);
+  if (
+    !Number.isFinite(num) ||
+    !Number.isInteger(num) ||
+    num < MIN_BACKUP_REMINDER_DAYS ||
+    num > MAX_BACKUP_REMINDER_DAYS
+  ) {
+    return { ok: false, error: AR.dataControl.backupReminderInvalidError };
+  }
+  return { ok: true, value: num };
+}
+
+export function sanitizeLastBackupAt(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || Number.isNaN(Date.parse(trimmed))) return undefined;
+  return trimmed;
+}
+
+export function stampDatabaseLastBackupAt(
+  db: PrintexDatabase,
+  timestampIso: string = new Date().toISOString()
+): PrintexDatabase {
+  const safeIso = sanitizeLastBackupAt(timestampIso) || new Date().toISOString();
+  return {
+    ...db,
+    lastModified: safeIso,
+    settings: {
+      ...db.settings,
+      lastBackupAt: safeIso,
+    },
+  };
+}
+
+export function computeBackupReminderStatus(
+  settings?: Pick<AppSettings, 'reminderDays' | 'lastBackupAt'> | null,
+  now: Date = new Date()
+): BackupReminderStatus {
+  const reminderDays = sanitizeReminderDays(settings?.reminderDays);
+  const lastBackupAt = sanitizeLastBackupAt(settings?.lastBackupAt);
+  if (!lastBackupAt) {
+    return {
+      reminderDays,
+      hasBackup: false,
+      daysSinceBackup: null,
+      overdueDays: 0,
+      isOverdue: false,
+      tone: 'amber',
+    };
+  }
+  const lastMs = Date.parse(lastBackupAt);
+  const nowMs = now instanceof Date && Number.isFinite(now.getTime()) ? now.getTime() : Date.now();
+  const elapsedMs = Math.max(0, nowMs - lastMs);
+  const daysSinceBackup = Math.floor(elapsedMs / MS_PER_DAY);
+  const overdueDays = Math.max(0, daysSinceBackup - reminderDays);
+  const isOverdue = overdueDays > 0;
+  const tone: 'green' | 'amber' | 'red' = isOverdue
+    ? 'red'
+    : daysSinceBackup >= reminderDays ||
+        (reminderDays >= 2 && daysSinceBackup === reminderDays - 1)
+      ? 'amber'
+      : 'green';
+
+  return {
+    reminderDays,
+    lastBackupAt,
+    hasBackup: true,
+    daysSinceBackup,
+    overdueDays,
+    isOverdue,
+    tone,
+  };
 }
 
 export function sanitizeTrashItems(raw: unknown): TrashedItem[] {
@@ -429,6 +644,11 @@ export function sanitizeTrashItems(raw: unknown): TrashedItem[] {
 function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
   const customSections = sanitizePrintSections(db.settings?.customSections);
   const rehireGapMonths = sanitizeRehireGapMonths(db.settings?.rehireGapMonths);
+  const reminderDays = sanitizeReminderDays(db.settings?.reminderDays);
+  const lastBackupAt = sanitizeLastBackupAt(db.settings?.lastBackupAt);
+  const foreignDocumentItems = sanitizeForeignDocumentItems(
+    db.settings?.foreignDocumentItems
+  );
   const maleOnlyDocLabels = sanitizeMaleOnlyDocLabels(db.settings?.maleOnlyDocLabels);
   const trash = sanitizeTrashItems(db.trash);
   const applications = Array.isArray(db.applications)
@@ -442,13 +662,19 @@ function normalizeCustomDataInDatabase(db: PrintexDatabase): PrintexDatabase {
       )
     : db.applications;
 
+  const { lastBackupAt: _rawLastBackupAt, ...restSettings } = db.settings || ({} as AppSettings);
+  void _rawLastBackupAt;
+
   return {
     ...db,
     applications,
     trash,
     settings: {
-      ...db.settings,
+      ...restSettings,
       rehireGapMonths,
+      reminderDays,
+      ...(lastBackupAt !== undefined ? { lastBackupAt } : {}),
+      foreignDocumentItems,
       maleOnlyDocLabels,
       customSections,
     },
@@ -483,12 +709,21 @@ export interface PrintexElectronBridge {
   ) => Promise<string | null>;
   setDataFolder: (folderPath: string) => Promise<StorageInfo>;
   setReadOnlyMode: (isReadOnly: boolean) => Promise<StorageInfo>;
-  printForm: (payload: { formId: string; recordId: string }) => Promise<PrintActionResult>;
+  printForm: (payload: {
+    formId: string;
+    recordId: string;
+    query?: {
+      receiverType?: DocsReturnReceiverType;
+      delegateName?: string;
+      delegateId?: string;
+    };
+  }) => Promise<PrintActionResult>;
   exportFormPdf: (payload: {
     formId: string;
     recordId: string;
     suggestedFileName: string;
   }) => Promise<PrintActionResult>;
+  exportActiveWorkersXlsx?: () => Promise<ExportWorkersXlsxResult>;
   createBackupZip: (targetFolderPath: string) => Promise<BackupCreateResult>;
   selectAndInspectBackupZip: () => Promise<BackupInspectionResult | null>;
   restoreBackupZip: (payload: {
@@ -578,10 +813,12 @@ export function createInitialDatabase(
         'عدد 4 صور شخصية',
         'استمارة 111 / الكشف الطبي',
       ],
+      foreignDocumentItems: [...DEFAULT_FOREIGN_DOCUMENT_ITEMS],
       maleOnlyDocLabels: [...DEFAULT_MALE_ONLY_DOC_LABELS],
       dataFolderPath,
       autoBackupEnabled: false,
       autoBackupFolderPath: '',
+      reminderDays: DEFAULT_BACKUP_REMINDER_DAYS,
       companyHeader: {
         nameEn: 'ESSAM M.SOGHYER & CO.',
         nameAr: 'عصام محمد صغير وشركاه',
@@ -717,7 +954,9 @@ export const storageService = {
           },
         }
       : nextDb;
-    const normalizedDb = normalizeCustomDataInDatabase(withTheme);
+    const normalizedDb = normalizeForeignApplicationChecklists(
+      normalizeCustomDataInDatabase(withTheme)
+    );
 
     if (window.printexAPI) {
       return window.printexAPI.saveDatabase(normalizedDb);
@@ -836,6 +1075,44 @@ export const storageService = {
     return {
       status: 'error',
       message: AR.forms.preview.desktopOnlyMessage,
+    };
+  },
+
+  async printDocsReturn(
+    periodId: string,
+    preview?: {
+      receiverType?: DocsReturnReceiverType;
+      delegateName?: string;
+      delegateId?: string;
+    }
+  ): Promise<PrintActionResult> {
+    if (window.printexAPI?.printForm) {
+      return window.printexAPI.printForm({
+        formId: 'docs-return',
+        recordId: periodId,
+        ...(preview ? { query: preview } : {}),
+      });
+    }
+    return {
+      status: 'error',
+      message: AR.forms.preview.desktopOnlyMessage,
+    };
+  },
+
+  async exportActiveWorkersXlsx(): Promise<ExportWorkersXlsxResult> {
+    if (window.printexAPI?.exportActiveWorkersXlsx) {
+      return window.printexAPI.exportActiveWorkersXlsx();
+    }
+    const info = getBrowserStorageInfo();
+    if (info.isReadOnlyMode) {
+      return {
+        status: 'error',
+        message: AR.reports.exportReadOnlyError,
+      };
+    }
+    return {
+      status: 'error',
+      message: AR.reports.exportDesktopOnlyError,
     };
   },
 

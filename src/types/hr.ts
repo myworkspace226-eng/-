@@ -29,6 +29,16 @@ export type MilitaryStatusType =
 export type ApplicationCategory = 'موظف' | 'عامل';
 export type PracticalTestStatus = 'تم' | 'غير مطلوب';
 export type ApplicationKind = 'new' | 'return';
+export type DocsMode = 'closed' | 'view' | 'edit';
+export type DocsModeAction = 'view' | 'edit' | 'close';
+
+export interface ApplicationJobDetailsChanges {
+  category?: ApplicationCategory | '';
+  department?: string;
+  jobTitle?: string;
+  practicalTest?: PracticalTestStatus | '';
+  approvalDate?: string;
+}
 
 export interface DocumentChecklistItem {
   key: string;
@@ -108,6 +118,19 @@ export interface ApplicationRecord {
   updatedAt: string;
 }
 
+export type DocsReturnReceiverType = 'self' | 'delegate';
+
+export interface DocsReturnRecord {
+  returnedAt: string;
+  receiverType: DocsReturnReceiverType;
+  delegateName?: string;
+  delegateId?: string;
+  printedBy: string;
+  printedAt: string;
+  companyNameSnapshotAr: string;
+  companyNameSnapshotEn: string;
+}
+
 export interface EmploymentPeriodRecord {
   id: string;
   personId: string;
@@ -123,6 +146,7 @@ export interface EmploymentPeriodRecord {
   exitNote?: string;
   isQuickExitRecord?: boolean;
   status: 'نشط' | 'منتهي';
+  docsReturn?: DocsReturnRecord;
   archived?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -219,16 +243,44 @@ export interface AppSettings {
   stations: string[];
   exitReasons: string[];
   documentItems: string[];
+  foreignDocumentItems?: string[];
   maleOnlyDocLabels?: string[];
   dataFolderPath: string;
   autoBackupEnabled: boolean;
   autoBackupFolderPath: string;
   lastAutoBackupDate?: string;
+  reminderDays?: number; // 1..30 أيام التذكير بالنسخ الاحتياطي (افتراضي 3)
+  lastBackupAt?: string; // ISO timestamp لآخر نسخة احتياطية يدوية أو يومية ناجحة
   companyHeader: CompanyHeaderSettings;
   letterhead?: LetterheadSettings;
   printTheme?: PrintTheme;
   customSections?: CustomSection[];
 }
+
+export interface MissingDocsWorkerRow {
+  personId: string;
+  periodId: string;
+  applicationId?: string;
+  employeeCode: number;
+  fullNameAr: string;
+  missingCount: number;
+  missingLabels: string[];
+}
+
+export interface BackupReminderStatus {
+  reminderDays: number;
+  lastBackupAt?: string;
+  hasBackup: boolean;
+  daysSinceBackup: number | null;
+  overdueDays: number;
+  isOverdue: boolean;
+  tone: 'green' | 'amber' | 'red';
+}
+
+export type ExportWorkersXlsxResult =
+  | { status: 'saved'; filePath: string; rowCount: number }
+  | { status: 'canceled' }
+  | { status: 'error'; message: string };
 
 export interface TrashedItem {
   id: string;
@@ -363,6 +415,7 @@ export interface ParsedImportWorkerRow {
   religion?: ReligionType;
   maritalStatus?: MaritalStatusType;
   militaryStatus?: MilitaryStatusType;
+  documentsChecklist?: DocumentChecklistItem[];
 }
 
 export interface ImportParseSummary {

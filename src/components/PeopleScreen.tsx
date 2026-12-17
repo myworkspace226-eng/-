@@ -9,7 +9,6 @@ import {
   Edit3,
   Briefcase,
   FileText,
-  Image as ImageIcon,
   UserPlus,
   X,
   LogOut,
@@ -26,6 +25,8 @@ import {
   ApplicationCategory,
   ApplicationRecord,
   AuditLogRecord,
+  DocsMode,
+  DocsModeAction,
   EmploymentPeriodRecord,
   GenderType,
   MaritalStatusType,
@@ -40,7 +41,6 @@ import {
   formatIdentityDisplay,
   generateId,
   getTodayISO,
-  isMaleOnlyDoc,
   normalizeMaritalForGender,
   normalizeReligionForGender,
   parseEgyptianNationalId,
@@ -60,19 +60,42 @@ import {
   resolveMilitaryStatusDisplay,
   resolvePersonGender,
 } from '../utils/printFormatters';
-import { storageService } from '../services/storageService';
+import {
+  getApplicableDocItemsByNationality,
+  storageService,
+} from '../services/storageService';
 import {
   applyQuickCompletePerson,
   endPeriod,
   findTrashedItemsByEmployeeCode,
   getPersonMissingFields,
+  listMissingDocsWorkers,
   softDeleteApplication,
   softDeletePerson,
 } from '../services/hrOperations';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
+import {
+  ApplicationDocsCard,
+  normalizeDocumentsChecklist,
+  resolveDocsMode,
+} from './DocumentsEditor';
+import { ApplicationEditModal } from './ApplicationEditModal';
+import { DocsReturnModal } from './DocsReturnAcknowledgment';
 import { PrintActionBar } from './forms/PrintActionBar';
 import { DeleteConfirmationModal } from './TrashSection';
 import { AR } from '../strings/ar';
+
+export { resolveDocsMode };
+
+export type PeopleFilter =
+  | 'all'
+  | 'active'
+  | 'missing_docs'
+  | 'new_apps'
+  | 'approved_apps'
+  | 'returning'
+  | 'banned'
+  | 'archived';
 
 interface PeopleScreenProps {
   db: PrintexDatabase;
@@ -81,16 +104,9 @@ interface PeopleScreenProps {
   onSelectPerson: (personId: string | null) => void;
   onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
   onNavigateToNewHiring: () => void;
+  initialDocsMode?: DocsMode;
+  initialFilter?: PeopleFilter;
 }
-
-type PeopleFilter =
-  | 'all'
-  | 'active'
-  | 'new_apps'
-  | 'approved_apps'
-  | 'returning'
-  | 'banned'
-  | 'archived';
 
 function getAppBadgeClass(status: ApplicationRecord['status']): string {
   switch (status) {
@@ -269,9 +285,11 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   onSelectPerson,
   onCommitDatabase,
   onNavigateToNewHiring,
+  initialDocsMode = 'closed',
+  initialFilter = 'all',
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [filter, setFilter] = useState<PeopleFilter>('all');
+  const [filter, setFilter] = useState<PeopleFilter>(initialFilter);
   const [genderFilter, setGenderFilter] = useState<'all' | GenderType>('all');
   const [religionFilter, setReligionFilter] = useState<'all' | ReligionType>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | ApplicationCategory>(
@@ -315,6 +333,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   const [banOnExit, setBanOnExit] = useState(false);
   const [banOnExitReason, setBanOnExitReason] = useState('');
   const [endServiceError, setEndServiceError] = useState('');
+  const [completedEndServicePeriodId, setCompletedEndServicePeriodId] = useState<
+    string | null
+  >(null);
+  const [docsReturnPeriodId, setDocsReturnPeriodId] = useState<string | null>(null);
 
   const [previewImage, setPreviewImage] = useState<{
     fileName: string;
@@ -322,10 +344,16 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
   } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  const [expandedChecklistAppId, setExpandedChecklistAppId] = useState<string | null>(
-    null
-  );
+  const [docsModeByAppId, setDocsModeByAppId] = useState<Record<string, DocsMode>>({});
   const [activeWorkflowAppId, setActiveWorkflowAppId] = useState<string | null>(null);
+  const [editingJobApp, setEditingJobApp] = useState<ApplicationRecord | null>(null);
+
+  const handleDocsModeAction = (appId: string, action: DocsModeAction) => {
+    setDocsModeByAppId((prev) => ({
+      ...prev,
+      [appId]: resolveDocsMode(prev[appId] ?? initialDocsMode, action),
+    }));
+  };
 
   const [quickCompleteTarget, setQuickCompleteTarget] = useState<{
     person: PersonRecord;
@@ -406,6 +434,19 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     }
     return map;
   }, [db.people, periodsByPerson, appsByPerson]);
+
+  const missingDocsWorkers = useMemo(() => listMissingDocsWorkers(db), [db]);
+
+  const filteredMissingDocsWorkers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return missingDocsWorkers;
+    return missingDocsWorkers.filter(
+      (row) =>
+        row.fullNameAr.toLowerCase().includes(q) ||
+        String(row.employeeCode).includes(q) ||
+        row.missingLabels.some((label) => label.toLowerCase().includes(q))
+    );
+  }, [missingDocsWorkers, searchQuery]);
 
   const filteredPeople = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -523,6 +564,11 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     () => db.people.find((p) => p.id === selectedPersonId) || null,
     [db.people, selectedPersonId]
   );
+
+  useEffect(() => {
+    setDocsReturnPeriodId(null);
+    setCompletedEndServicePeriodId(null);
+  }, [selectedPersonId]);
 
   const selectedPersonMissing = selectedPerson
     ? missingInfoByPerson.get(selectedPerson.id)
@@ -867,7 +913,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         banReason: banOnExitReason,
       });
       await onCommitDatabase(nextDb);
-      setEndServicePeriod(null);
+      setCompletedEndServicePeriodId(endServicePeriod.id);
       setExitNote('');
       setBanOnExit(false);
       setBanOnExitReason('');
@@ -1003,6 +1049,8 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
             type="button"
             onClick={() => {
               setActiveWorkflowAppId(null);
+              setDocsModeByAppId({});
+              setEditingJobApp(null);
               onSelectPerson(null);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-50 transition-colors"
@@ -1363,22 +1411,38 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                         </span>
                       </td>
                       <td className="px-3 py-2">
-                        {period.status === 'نشط' && !isReadOnly ? (
+                        {period.status === 'نشط' ? (
+                          !isReadOnly ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEndServicePeriod(period);
+                                setCompletedEndServicePeriodId(null);
+                                setExitDate(getTodayISO());
+                                setExitReason(db.settings.exitReasons[0] || 'استقالة');
+                                setExitNote('');
+                                setBanOnExit(false);
+                                setBanOnExitReason('');
+                                setEndServiceError('');
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors whitespace-nowrap"
+                            >
+                              <LogOut className="w-3 h-3" />
+                              <span>{AR.people.profile.endServiceButton}</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">{AR.common.dash}</span>
+                          )
+                        ) : period.status === 'منتهي' ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              setEndServicePeriod(period);
-                              setExitDate(getTodayISO());
-                              setExitReason(db.settings.exitReasons[0] || 'استقالة');
-                              setExitNote('');
-                              setBanOnExit(false);
-                              setBanOnExitReason('');
-                              setEndServiceError('');
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 transition-colors whitespace-nowrap"
+                            data-docs-return-button="true"
+                            data-period-id={period.id}
+                            onClick={() => setDocsReturnPeriodId(period.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#14476B] bg-sky-50 border border-sky-200 rounded hover:bg-sky-100 transition-colors whitespace-nowrap"
                           >
-                            <LogOut className="w-3 h-3" />
-                            <span>{AR.people.profile.endServiceButton}</span>
+                            <FileText className="w-3 h-3" />
+                            <span>{AR.people.profile.docsReturnButton}</span>
                           </button>
                         ) : (
                           <span className="text-slate-400">{AR.common.dash}</span>
@@ -1414,15 +1478,27 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
           ) : (
             <div className="divide-y divide-slate-200 border border-slate-200 rounded">
               {selectedPersonApps.map((app) => {
-                const applicableDocs = applicableDocumentItems(
+                const applicableDocLabels = getApplicableDocItemsByNationality(
+                  selectedPerson,
+                  db.settings
+                );
+                const normalizedDocs = normalizeDocumentsChecklist(
+                  applicableDocLabels,
                   app.documentsChecklist,
+                  {
+                    gender: selectedPersonGender,
+                    maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
+                  }
+                );
+                const applicableDocs = applicableDocumentItems(
+                  normalizedDocs,
                   selectedPersonGender,
                   db.settings
                 ).filter((d) => d.status !== 'غير منطبق');
                 const presentCount = applicableDocs.filter(
                   (d) => d.status === 'موجود'
                 ).length;
-                const isExpanded = expandedChecklistAppId === app.id;
+                const appDocsMode: DocsMode = docsModeByAppId[app.id] ?? initialDocsMode;
                 const isWorkflowOpen = activeWorkflowAppId === app.id;
 
                 return (
@@ -1472,6 +1548,17 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                         {!isReadOnly && (
                           <button
                             type="button"
+                            data-edit-job-button="true"
+                            onClick={() => setEditingJobApp(app)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#14476B] bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded transition-colors"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>{AR.people.profile.editJobButton}</span>
+                          </button>
+                        )}
+                        {!isReadOnly && (
+                          <button
+                            type="button"
                             onClick={() => {
                               const linked = db.employmentPeriods.find(
                                 (p) =>
@@ -1494,14 +1581,13 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                         )}
                         <button
                           type="button"
-                          onClick={() =>
-                            setExpandedChecklistAppId(isExpanded ? null : app.id)
-                          }
+                          data-row-docs-view-toggle="true"
+                          onClick={() => handleDocsModeAction(app.id, 'view')}
                           className="text-xs font-semibold text-[#14476B] hover:underline"
                         >
-                          {isExpanded
-                            ? AR.people.profile.toggleDocsHide
-                            : `${AR.people.profile.toggleDocsShowPrefix} (${presentCount}/${applicableDocs.length}) · ${AR.people.profile.toggleAttachmentsPrefix} (${app.attachments.length})`}
+                          {appDocsMode === 'view'
+                            ? AR.workflow.docsHideViewButton
+                            : `${AR.workflow.docsViewButton} (${presentCount}/${applicableDocs.length})`}
                         </button>
                       </div>
                     </div>
@@ -1582,76 +1668,24 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           isReadOnly={isReadOnly}
                           onCommitDatabase={onCommitDatabase}
                           showPrintBar={false}
+                          showDocsCard={false}
                         />
                       </div>
                     )}
 
-                    {isExpanded && (
-                      <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-xs">
-                          {app.documentsChecklist.map((doc) => {
-                            const isFemaleNotApplicable =
-                              (selectedPersonGender === 'أنثى' &&
-                                isMaleOnlyDoc(doc.label, db.settings)) ||
-                              doc.status === 'غير منطبق';
-                            return (
-                              <div
-                                key={doc.key}
-                                className={`flex items-center justify-between gap-2 px-2.5 py-1 border rounded ${
-                                  isFemaleNotApplicable
-                                    ? 'bg-slate-100 border-slate-200 text-slate-500'
-                                    : 'bg-slate-50 border-slate-200'
-                                }`}
-                              >
-                                <span
-                                  className={`truncate ${
-                                    isFemaleNotApplicable
-                                      ? 'text-slate-500'
-                                      : 'text-slate-800'
-                                  }`}
-                                >
-                                  {doc.label}
-                                </span>
-                                <span
-                                  className={`px-1.5 py-0.5 text-[11px] font-semibold rounded border shrink-0 ${
-                                    isFemaleNotApplicable
-                                      ? 'bg-slate-200 text-slate-600 border-slate-300'
-                                      : doc.status === 'موجود'
-                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                        : 'bg-amber-50 text-amber-800 border-amber-200'
-                                  }`}
-                                >
-                                  {isFemaleNotApplicable
-                                    ? AR.hiring.docStatusNotApplicableFemale
-                                    : doc.status}
-                                  {!isFemaleNotApplicable && doc.note
-                                    ? ` (${doc.note})`
-                                    : ''}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {app.attachments.length > 0 && (
-                          <div className="flex flex-wrap gap-2">
-                            {app.attachments.map((att) => (
-                              <button
-                                key={att.id}
-                                type="button"
-                                onClick={() =>
-                                  handleViewAttachment(att.relativePath, att.fileName)
-                                }
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#14476B] bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 transition-colors"
-                              >
-                                <ImageIcon className="w-3.5 h-3.5" />
-                                <span>{att.fileName}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    <ApplicationDocsCard
+                      db={db}
+                      application={app}
+                      person={selectedPerson}
+                      isReadOnly={isReadOnly}
+                      onCommitDatabase={onCommitDatabase}
+                      mode={appDocsMode}
+                      onModeAction={(action) => handleDocsModeAction(app.id, action)}
+                      showViewButton={false}
+                      onPreviewAttachment={(att) =>
+                        handleViewAttachment(att.relativePath, att.fileName)
+                      }
+                    />
                   </div>
                 );
               })}
@@ -2097,12 +2131,56 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setEndServicePeriod(null)}
+                  onClick={() => {
+                    setEndServicePeriod(null);
+                    setCompletedEndServicePeriodId(null);
+                  }}
                   className="p-1 text-slate-500 hover:text-slate-900"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
+              {completedEndServicePeriodId === endServicePeriod.id ? (
+                <div className="p-4 space-y-4">
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded flex items-start gap-2.5 text-xs text-emerald-950">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <div className="font-bold">
+                        {AR.people.profile.endServiceModal.savedSuccessTitle}
+                      </div>
+                      <p className="text-emerald-900">
+                        {AR.people.profile.endServiceModal.savedSuccessHint}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEndServicePeriod(null);
+                        setCompletedEndServicePeriodId(null);
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded"
+                    >
+                      {AR.common.close}
+                    </button>
+                    <button
+                      type="button"
+                      data-post-exit-docs-return="true"
+                      onClick={() => {
+                        const targetId = completedEndServicePeriodId;
+                        setEndServicePeriod(null);
+                        setCompletedEndServicePeriodId(null);
+                        setDocsReturnPeriodId(targetId);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#14476B] hover:bg-[#0F3856] rounded"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>{AR.people.profile.docsReturnButton}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
               <form onSubmit={handleEndServiceSubmit} className="p-4 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -2182,7 +2260,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                 <div className="flex justify-end gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setEndServicePeriod(null)}
+                    onClick={() => {
+                      setEndServicePeriod(null);
+                      setCompletedEndServicePeriodId(null);
+                    }}
                     className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded"
                   >
                     {AR.common.cancel}
@@ -2195,6 +2276,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   </button>
                 </div>
               </form>
+              )}
             </div>
           </div>
         )}
@@ -2568,6 +2650,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   await onCommitDatabase(nextDb);
                   setDeleteModalTarget(null);
                   setActiveWorkflowAppId(null);
+                  setDocsModeByAppId({});
+                  setEditingJobApp(null);
+                  setDocsReturnPeriodId(null);
+                  setCompletedEndServicePeriodId(null);
                   onSelectPerson(null);
                 } else {
                   const { nextDb } = softDeleteApplication(db, {
@@ -2578,6 +2664,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   await onCommitDatabase(nextDb);
                   if (activeWorkflowAppId === deleteModalTarget.application.id) {
                     setActiveWorkflowAppId(null);
+                  }
+                  if (editingJobApp?.id === deleteModalTarget.application.id) {
+                    setEditingJobApp(null);
                   }
                   setDeleteModalTarget(null);
                 }
@@ -2591,6 +2680,38 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
             }}
           />
         )}
+        {editingJobApp && (
+          <ApplicationEditModal
+            isOpen={Boolean(editingJobApp)}
+            db={db}
+            application={editingJobApp}
+            isReadOnly={isReadOnly}
+            onClose={() => setEditingJobApp(null)}
+            onCommitDatabase={onCommitDatabase}
+          />
+        )}
+        {docsReturnPeriodId &&
+          (() => {
+            const targetPeriod = db.employmentPeriods.find(
+              (p) => p.id === docsReturnPeriodId
+            );
+            const targetPerson = targetPeriod
+              ? db.people.find((p) => p.id === targetPeriod.personId)
+              : undefined;
+            if (!targetPeriod || !targetPerson || targetPeriod.status !== 'منتهي') {
+              return null;
+            }
+            return (
+              <DocsReturnModal
+                db={db}
+                person={targetPerson}
+                period={targetPeriod}
+                isReadOnly={isReadOnly}
+                onCommitDatabase={onCommitDatabase}
+                onClose={() => setDocsReturnPeriodId(null)}
+              />
+            );
+          })()}
       </div>
     );
   }
@@ -2627,29 +2748,47 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
               [
                 { id: 'all', label: AR.people.filters.all },
                 { id: 'active', label: AR.people.filters.active },
+                {
+                  id: 'missing_docs',
+                  label: AR.people.filters.missingDocs,
+                  count: missingDocsWorkers.length,
+                },
                 { id: 'new_apps', label: AR.people.filters.newApps },
                 { id: 'approved_apps', label: AR.people.filters.approvedApps },
                 { id: 'returning', label: AR.people.filters.returning },
                 { id: 'banned', label: AR.people.filters.banned },
                 { id: 'archived', label: AR.people.filters.archived },
-              ] as const
+              ] as Array<{ id: PeopleFilter; label: string; count?: number }>
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
+                data-people-filter-tab={tab.id}
                 onClick={() => setFilter(tab.id)}
-                className={`px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   filter === tab.id
                     ? 'bg-white text-[#14476B] shadow-xs font-bold'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tab.label}
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' && (
+                  <span
+                    className={`px-1.5 py-0.2 text-[10px] font-bold rounded tabular-nums ${
+                      tab.count > 0
+                        ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
               </button>
             ))}
           </div>
 
           {/* Quick filter chips: Religion, Gender, Category */}
+          {filter !== 'missing_docs' && (
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-slate-600 font-semibold ml-1">
@@ -2746,11 +2885,89 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
               </button>
             </div>
           </div>
+          )}
         </div>
       </section>
 
       <section className="bg-white border border-slate-200 rounded-md overflow-hidden">
-        {filteredPeople.length === 0 ? (
+        {filter === 'missing_docs' ? (
+          <div data-missing-docs-view="true">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-bold text-slate-900">
+                  {AR.people.missingDocsTable.title} ({filteredMissingDocsWorkers.length})
+                </h2>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  {AR.people.missingDocsTable.subtitle}
+                </p>
+              </div>
+            </div>
+            {filteredMissingDocsWorkers.length === 0 ? (
+              <div className="p-8 text-center space-y-1.5">
+                <div className="text-sm font-bold text-slate-800">
+                  {searchQuery.trim()
+                    ? AR.people.emptyState.noMatchTitle
+                    : AR.people.missingDocsTable.emptyTitle}
+                </div>
+                <p className="text-xs text-slate-500">
+                  {searchQuery.trim()
+                    ? AR.people.emptyState.noMatchHint
+                    : AR.people.missingDocsTable.emptyHint}
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table
+                  data-missing-docs-table="true"
+                  className="w-full text-xs text-right"
+                >
+                  <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
+                    <tr>
+                      <th className="px-3.5 py-2.5 font-semibold whitespace-nowrap">
+                        {AR.people.missingDocsTable.colCode}
+                      </th>
+                      <th className="px-3.5 py-2.5 font-semibold whitespace-nowrap">
+                        {AR.people.missingDocsTable.colName}
+                      </th>
+                      <th className="px-3.5 py-2.5 font-semibold whitespace-nowrap">
+                        {AR.people.missingDocsTable.colCount}
+                      </th>
+                      <th className="px-3.5 py-2.5 font-semibold">
+                        {AR.people.missingDocsTable.colItems}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredMissingDocsWorkers.map((row) => (
+                      <tr key={row.periodId} className="hover:bg-slate-50">
+                        <td className="px-3.5 py-2.5 font-mono tabular-nums font-bold text-[#14476B] whitespace-nowrap">
+                          {row.employeeCode}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onSelectPerson(row.personId)}
+                            className="text-right text-[#14476B] hover:underline font-bold"
+                          >
+                            {row.fullNameAr}
+                          </button>
+                        </td>
+                        <td className="px-3.5 py-2.5 tabular-nums whitespace-nowrap">
+                          <span className="inline-block px-2 py-0.5 text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-300 rounded">
+                            {row.missingCount} {AR.people.missingDocsTable.itemUnit}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-slate-800 leading-relaxed">
+                          {row.missingLabels.join('، ')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : filteredPeople.length === 0 ? (
           <div className="p-8 text-center space-y-2.5">
             <div className="text-sm font-bold text-slate-800">
               {db.people.length === 0

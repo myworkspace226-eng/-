@@ -9,15 +9,13 @@ import {
   Clock,
   Layers,
   Save,
-  FileCheck2,
   Trash2,
 } from 'lucide-react';
 import {
   ApplicationCategory,
   ApplicationKind,
   ApplicationRecord,
-  AttachmentRecord,
-  DocumentChecklistItem,
+  DocsMode,
   PracticalTestStatus,
   PrintexDatabase,
 } from '../types/hr';
@@ -35,7 +33,6 @@ import {
   MAX_CUSTOM_VALUE_LEN,
   sanitizeCustomValues,
   sanitizePrintSections,
-  storageService,
 } from '../services/storageService';
 import {
   getTodayISO,
@@ -44,16 +41,11 @@ import {
 } from '../utils/validation';
 import { displayStatus, resolvePersonGender } from '../utils/printFormatters';
 import { PrintActionBar } from './forms/PrintActionBar';
-import {
-  DocumentsEditor,
-  PendingAttachment,
-  applyApplicationDocumentsUpdate,
-  deleteAttachmentFileBridge,
-  normalizeDocumentsChecklist,
-  summarizeDocumentsChanges,
-} from './DocumentsEditor';
+import { ApplicationDocsCard, resolveDocsMode } from './DocumentsEditor';
 import { DeleteConfirmationModal } from './TrashSection';
 import { AR } from '../strings/ar';
+
+export { resolveDocsMode };
 
 export function updateApplicationCustomValues(
   db: PrintexDatabase,
@@ -102,6 +94,8 @@ interface ApplicationWorkflowPanelProps {
   isReadOnly: boolean;
   onCommitDatabase: (nextDb: PrintexDatabase) => Promise<void>;
   showPrintBar?: boolean;
+  initialDocsMode?: DocsMode;
+  showDocsCard?: boolean;
 }
 
 export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> = ({
@@ -110,6 +104,8 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   isReadOnly,
   onCommitDatabase,
   showPrintBar = true,
+  initialDocsMode = 'closed',
+  showDocsCard = true,
 }) => {
   const application = useMemo(
     () => db.applications.find((a) => a.id === applicationId) || null,
@@ -195,29 +191,17 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   const [isSavingKind, setIsSavingKind] = useState(false);
   const [kindEditErr, setKindEditErr] = useState<string | null>(null);
 
-  // Documents Checklist & Attachments Post-Registration Editor State
-  const [isEditingDocs, setIsEditingDocs] = useState(false);
-  const [docsChecklistDraft, setDocsChecklistDraft] = useState<DocumentChecklistItem[]>([]);
-  const [docsMarkedForDeleteIds, setDocsMarkedForDeleteIds] = useState<string[]>([]);
-  const [docsPendingAttachments, setDocsPendingAttachments] = useState<PendingAttachment[]>([]);
-  const [isCompressingDocs, setIsCompressingDocs] = useState(false);
-  const [isSavingDocs, setIsSavingDocs] = useState(false);
-  const [docsSaveError, setDocsSaveError] = useState<string | null>(null);
-  const [docsSavedMsg, setDocsSavedMsg] = useState<string | null>(null);
+  const [docsMode, setDocsMode] = useState<DocsMode>(initialDocsMode);
 
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeletingApp, setIsDeletingApp] = useState(false);
   const [deleteAppError, setDeleteAppError] = useState<string | null>(null);
 
   useEffect(() => {
-    setIsEditingDocs(false);
-    setDocsMarkedForDeleteIds([]);
-    setDocsPendingAttachments([]);
-    setDocsSaveError(null);
-    setDocsSavedMsg(null);
+    setDocsMode(initialDocsMode);
     setIsDeleteModalOpen(false);
     setDeleteAppError(null);
-  }, [application?.id]);
+  }, [application?.id, initialDocsMode]);
 
   useEffect(() => {
     if (!application) return;
@@ -249,58 +233,22 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     setIsEditingKind(false);
     setKindDraft(kindMeta.kind);
     setKindEditErr(null);
-    setDocsChecklistDraft(
-      normalizeDocumentsChecklist(
-        db.settings.documentItems,
-        application.documentsChecklist
-      )
-    );
   }, [
     application?.id,
     application?.status,
+    application?.category,
+    application?.department,
+    application?.jobTitle,
+    application?.practicalTest,
+    application?.approvalDate,
     application?.monthlySalary,
     application?.customValues,
-    application?.documentsChecklist,
-    db.settings.documentItems,
     kindMeta.kind,
   ]);
 
   useEffect(() => {
     setEmployeeCodeInput(String(suggestedCode));
   }, [suggestedCode, applicationId]);
-
-  const docsHasUnsavedChanges = useMemo(() => {
-    if (!application) return false;
-    if (docsMarkedForDeleteIds.length > 0 || docsPendingAttachments.length > 0) {
-      return true;
-    }
-    const baseChecklist = normalizeDocumentsChecklist(
-      db.settings.documentItems,
-      application.documentsChecklist
-    );
-    const nextChecklist = normalizeDocumentsChecklist(
-      db.settings.documentItems,
-      docsChecklistDraft
-    ).map((item) => ({
-      ...item,
-      note: item.note.trim(),
-    }));
-    const existingAttachments = Array.isArray(application.attachments)
-      ? application.attachments
-      : [];
-    return summarizeDocumentsChanges(
-      baseChecklist,
-      nextChecklist,
-      existingAttachments,
-      existingAttachments
-    ).changed;
-  }, [
-    application,
-    db.settings.documentItems,
-    docsChecklistDraft,
-    docsMarkedForDeleteIds,
-    docsPendingAttachments,
-  ]);
 
   const personGender = person ? resolvePersonGender(person) : undefined;
 
@@ -524,102 +472,9 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
     }
   };
 
-  const resetDocsDraftFromApplication = () => {
-    setDocsChecklistDraft(
-      normalizeDocumentsChecklist(
-        db.settings.documentItems,
-        application.documentsChecklist
-      )
-    );
-    setDocsMarkedForDeleteIds([]);
-    setDocsPendingAttachments([]);
-    setDocsSaveError(null);
-    setDocsSavedMsg(null);
-  };
-
-  const handleToggleDocsEditor = () => {
-    if (isEditingDocs) {
-      resetDocsDraftFromApplication();
-      setIsEditingDocs(false);
-    } else {
-      resetDocsDraftFromApplication();
-      setIsEditingDocs(true);
-    }
-  };
-
-  const handleCancelDocsEditor = () => {
-    resetDocsDraftFromApplication();
-    setIsEditingDocs(false);
-  };
-
-  const handleSaveDocumentsEdit = async () => {
-    if (isReadOnly || isSavingDocs || isCompressingDocs) return;
-    setIsSavingDocs(true);
-    setDocsSaveError(null);
-    setDocsSavedMsg(null);
-    try {
-      const now = new Date().toISOString();
-      const existingAttachments = Array.isArray(application.attachments)
-        ? application.attachments
-        : [];
-      const markedSet = new Set(docsMarkedForDeleteIds);
-      const remainingExisting = existingAttachments.filter(
-        (att) => !markedSet.has(att.id)
-      );
-      const toRemove = existingAttachments.filter((att) =>
-        markedSet.has(att.id)
-      );
-
-      const newlySaved: AttachmentRecord[] = [];
-      for (const pending of docsPendingAttachments) {
-        const stored = await storageService.saveAttachment(
-          pending.fileName,
-          pending.dataUrl
-        );
-        newlySaved.push({
-          id: pending.id,
-          fileName: pending.fileName,
-          relativePath: stored.relativePath,
-          mimeType: 'image/jpeg',
-          sizeBytes: stored.sizeBytes,
-          addedAt: now,
-        });
-      }
-
-      const remainingPathSet = new Set(
-        remainingExisting.map((att) => att.relativePath)
-      );
-      for (const removedAtt of toRemove) {
-        if (!remainingPathSet.has(removedAtt.relativePath)) {
-          await deleteAttachmentFileBridge(
-            removedAtt.relativePath,
-            application.id
-          );
-        }
-      }
-
-      const nextAttachments = [...remainingExisting, ...newlySaved];
-      const { nextDb } = applyApplicationDocumentsUpdate(db, {
-        applicationId: application.id,
-        checklist: docsChecklistDraft,
-        nextAttachments,
-      });
-      await onCommitDatabase(nextDb);
-
-      setDocsPendingAttachments([]);
-      setDocsMarkedForDeleteIds([]);
-      setDocsSavedMsg(AR.workflow.docsSavedNotice);
-    } catch (err) {
-      setDocsSaveError(
-        err instanceof Error ? err.message : AR.hiring.errors.saveFallback
-      );
-    } finally {
-      setIsSavingDocs(false);
-    }
-  };
-
   return (
     <div className="space-y-4">
+      <div className="space-y-4" data-workflow-panel="true">
       {/* Workflow Header */}
       <div className="bg-white border border-slate-200 rounded-md p-4 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -659,22 +514,6 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleToggleDocsEditor}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded border transition-colors ${
-                isEditingDocs
-                  ? 'bg-[#14476B] text-white border-[#14476B]'
-                  : 'bg-slate-50 text-[#14476B] border-slate-300 hover:bg-slate-100'
-              }`}
-            >
-              <FileCheck2 className="w-3.5 h-3.5" />
-              <span>
-                {isEditingDocs
-                  ? AR.workflow.docsHideButton
-                  : AR.workflow.docsEditButton}
-              </span>
-            </button>
             {!isReadOnly && (
               <button
                 type="button"
@@ -738,51 +577,6 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
           </div>
         )}
       </div>
-
-      {isEditingDocs && (
-        <DocumentsEditor
-          mode="standalone-edit"
-          title={AR.workflow.docsEditButton}
-          documentItems={db.settings.documentItems}
-          checklist={docsChecklistDraft}
-          onChecklistChange={(nextChecklist) => {
-            setDocsChecklistDraft(nextChecklist);
-            setDocsSavedMsg(null);
-            setDocsSaveError(null);
-          }}
-          existingAttachments={application.attachments || []}
-          markedForDeleteIds={docsMarkedForDeleteIds}
-          onToggleDeleteExistingAttachment={(attachmentId) => {
-            setDocsMarkedForDeleteIds((prev) =>
-              prev.includes(attachmentId) ? prev : [...prev, attachmentId]
-            );
-            setDocsSavedMsg(null);
-            setDocsSaveError(null);
-          }}
-          pendingAttachments={docsPendingAttachments}
-          onAddPendingAttachments={(added) => {
-            setDocsPendingAttachments((prev) => [...prev, ...added]);
-            setDocsSavedMsg(null);
-            setDocsSaveError(null);
-          }}
-          onRemovePendingAttachment={(pendingId) => {
-            setDocsPendingAttachments((prev) =>
-              prev.filter((item) => item.id !== pendingId)
-            );
-            setDocsSavedMsg(null);
-            setDocsSaveError(null);
-          }}
-          isReadOnly={isReadOnly}
-          isCompressing={isCompressingDocs}
-          onCompressingChange={setIsCompressingDocs}
-          onSave={handleSaveDocumentsEdit}
-          onCancel={handleCancelDocsEditor}
-          isSaving={isSavingDocs}
-          saveError={docsSaveError}
-          saveSuccessMessage={docsSavedMsg}
-          hasUnsavedChanges={docsHasUnsavedChanges}
-        />
-      )}
 
       {showPrintBar && (
         <PrintActionBar
@@ -900,7 +694,10 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
 
       {/* Already Started State + Editable Salary Anytime */}
       {application.status === 'باشر' && linkedPeriod && (
-        <section className="p-4 bg-emerald-50 border border-emerald-300 rounded-md space-y-3">
+        <section
+          data-salary-box="true"
+          className="p-4 bg-emerald-50 border border-emerald-300 rounded-md space-y-3"
+        >
           <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
             <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
             <span>{AR.workflow.startedSuccessTitle}</span>
@@ -1462,6 +1259,22 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
             </form>
           )}
         </section>
+      )}
+
+      </div>
+
+      {showDocsCard && (
+        <ApplicationDocsCard
+          db={db}
+          application={application}
+          person={person}
+          isReadOnly={isReadOnly}
+          onCommitDatabase={onCommitDatabase}
+          mode={docsMode}
+          onModeAction={(action) =>
+            setDocsMode((current) => resolveDocsMode(current, action))
+          }
+        />
       )}
 
       {isDeleteModalOpen && (

@@ -173,6 +173,65 @@ function genId() {
 
 const DEFAULT_REHIRE_GAP_MONTHS = 6;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DEFAULT_FOREIGN_DOCUMENT_ITEMS = ['جواز السفر'];
+const DEFAULT_MALE_ONLY_DOC_LABELS = ['الموقف من التجنيد (للذكور)'];
+const DEFAULT_EGYPTIAN_DOCUMENT_ITEMS = [
+  'أصل شهادة الميلاد',
+  'صورة بطاقة الرقم القومي / جواز السفر',
+  'شهادة المؤهل الدراسي',
+  'الموقف من التجنيد (للذكور)',
+  'فيش وتشبيه حديث موجه للمصنع',
+  'كعب عمل',
+  'عدد 4 صور شخصية',
+  'استمارة 111 / الكشف الطبي',
+];
+
+function sanitizeDocItemsList(input, fallback) {
+  if (!Array.isArray(input)) {
+    return [...fallback];
+  }
+  const seen = new Set();
+  const clean = [];
+  for (const item of input) {
+    const trimmed = typeof item === 'string' ? item.trim().slice(0, 120) : '';
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      clean.push(trimmed);
+    }
+  }
+  return clean.length > 0 ? clean : [...fallback];
+}
+
+function getApplicableDocItemsByNationality(personOrRow, settings) {
+  if (personOrRow && personOrRow.nationalityType === 'foreign') {
+    return sanitizeDocItemsList(
+      settings && settings.foreignDocumentItems,
+      DEFAULT_FOREIGN_DOCUMENT_ITEMS
+    );
+  }
+  return sanitizeDocItemsList(
+    settings && settings.documentItems,
+    DEFAULT_EGYPTIAN_DOCUMENT_ITEMS
+  );
+}
+
+function buildImportDocumentsChecklist(row, settings) {
+  const items = getApplicableDocItemsByNationality(row, settings);
+  const maleOnlyList =
+    settings && Array.isArray(settings.maleOnlyDocLabels)
+      ? settings.maleOnlyDocLabels
+          .map((entry) => String(entry || '').trim())
+          .filter(Boolean)
+      : DEFAULT_MALE_ONLY_DOC_LABELS;
+  const maleOnlySet = new Set(maleOnlyList);
+  const isFemale = Boolean(row && row.gender === 'أنثى');
+  return items.map((label, idx) => ({
+    key: `doc_${idx}`,
+    label,
+    status: isFemale && maleOnlySet.has(label) ? 'غير منطبق' : 'ناقص',
+    note: '',
+  }));
+}
 
 function getTodayISO() {
   const now = new Date();
@@ -964,6 +1023,10 @@ function parseAndValidateExcelBuffer(buffer, db, referenceDate = getTodayISO()) 
       religion,
       maritalStatus,
       militaryStatus,
+      documentsChecklist: buildImportDocumentsChecklist(
+        { nationalityType, gender },
+        db && db.settings
+      ),
     });
   }
 
@@ -1191,6 +1254,7 @@ module.exports = {
   MAX_IMPORT_ROWS,
   TEMPLATE_COLUMNS,
   TEMPLATE_EXAMPLE_ROW,
+  DEFAULT_FOREIGN_DOCUMENT_ITEMS,
   sanitizeTextValue,
   sanitizeRehireGapMonths,
   getEffectiveRehireGapMonths,
@@ -1198,6 +1262,8 @@ module.exports = {
   normalizeStatusInput,
   parseStartDateCell,
   parseEgyptianNationalId,
+  getApplicableDocItemsByNationality,
+  buildImportDocumentsChecklist,
   generateImportTemplateBuffer,
   parseAndValidateExcelBuffer,
   commitWorkersImport,

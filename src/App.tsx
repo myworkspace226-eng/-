@@ -9,14 +9,19 @@ import {
   AlertTriangle,
   Lock,
   BarChart3,
+  Bell,
 } from 'lucide-react';
 import {
+  DocsReturnReceiverType,
   FormId,
   LoadDatabaseResult,
   PrintexDatabase,
   StorageInfo,
 } from './types/hr';
-import { storageService } from './services/storageService';
+import {
+  computeBackupReminderStatus,
+  storageService,
+} from './services/storageService';
 import { backupService } from './services/backupService';
 import { NewHiringScreen } from './components/NewHiringScreen';
 import { PeopleScreen } from './components/PeopleScreen';
@@ -26,6 +31,7 @@ import { AuditLogScreen } from './components/AuditLogScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { SplashScreen } from './components/SplashScreen';
 import { FormPrintRenderer } from './components/forms/FormPrintRenderer';
+import { DocsReturnPrintView } from './components/DocsReturnAcknowledgment';
 import { AR } from './strings/ar';
 
 type ActiveScreen =
@@ -36,11 +42,44 @@ type ActiveScreen =
   | 'audit-log'
   | 'settings';
 
-function parsePrintHash(hash: string): { formId: FormId; recordId: string } | null {
-  const match = /^#\/print\/(applicant|approval|start)\/([^/?#]+)$/.exec(hash || '');
+type ParsedPrintRoute =
+  | { kind: 'form'; formId: FormId; recordId: string }
+  | {
+      kind: 'docs-return';
+      periodId: string;
+      receiverType?: DocsReturnReceiverType;
+      delegateName?: string;
+      delegateId?: string;
+    };
+
+function parsePrintHash(hash: string): ParsedPrintRoute | null {
+  const cleanHash = hash || '';
+  const docsMatch = /^#\/print\/docs-return\/([^/?#]+)(?:\?([^#]*))?$/.exec(cleanHash);
+  if (docsMatch) {
+    try {
+      const periodId = decodeURIComponent(docsMatch[1]);
+      const params = new URLSearchParams(docsMatch[2] || '');
+      const r = params.get('r');
+      const receiverType: DocsReturnReceiverType | undefined =
+        r === 'self' || r === 'delegate' ? r : undefined;
+      const delegateName = params.get('dn') || undefined;
+      const delegateId = params.get('di') || undefined;
+      return {
+        kind: 'docs-return',
+        periodId,
+        receiverType,
+        delegateName,
+        delegateId,
+      };
+    } catch {
+      return null;
+    }
+  }
+  const match = /^#\/print\/(applicant|approval|start)\/([^/?#]+)$/.exec(cleanHash);
   if (!match) return null;
   try {
     return {
+      kind: 'form',
       formId: match[1] as FormId,
       recordId: decodeURIComponent(match[2]),
     };
@@ -49,20 +88,68 @@ function parsePrintHash(hash: string): { formId: FormId; recordId: string } | nu
   }
 }
 
-export default function App() {
-  const [db, setDb] = useState<PrintexDatabase | null>(null);
-  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
+export interface BackupReminderBellProps {
+  settings: PrintexDatabase['settings'];
+  onOpenSettings: () => void;
+  now?: Date;
+}
+
+export function BackupReminderBell({
+  settings,
+  onOpenSettings,
+  now,
+}: BackupReminderBellProps) {
+  const status = computeBackupReminderStatus(settings, now);
+  if (!status.isOverdue) return null;
+  const label = `${AR.app.backupReminderBellTitlePrefix} ${status.overdueDays} ${AR.app.backupReminderBellTitleSuffix}`;
+  return (
+    <button
+      type="button"
+      data-backup-reminder-bell="true"
+      data-overdue-days={status.overdueDays}
+      onClick={onOpenSettings}
+      title={label}
+      aria-label={label}
+      className="relative inline-flex items-center justify-center p-1.5 rounded border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition-colors"
+    >
+      <Bell className="w-4 h-4" />
+      <span
+        data-backup-overdue-badge="true"
+        className="absolute -top-1.5 -left-1.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-red-600 text-white text-[10px] font-bold tabular-nums leading-none"
+      >
+        {status.overdueDays}
+      </span>
+    </button>
+  );
+}
+
+export interface AppProps {
+  initialDb?: PrintexDatabase | null;
+  initialStorageInfo?: StorageInfo | null;
+  now?: Date;
+}
+
+export default function App({
+  initialDb = null,
+  initialStorageInfo = null,
+  now,
+}: AppProps = {}) {
+  const [db, setDb] = useState<PrintexDatabase | null>(initialDb);
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(initialStorageInfo);
   const [recoveredFromBackup, setRecoveredFromBackup] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>('new-hiring');
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
-  const [printRoute, setPrintRoute] = useState<{
-    formId: FormId;
-    recordId: string;
-  } | null>(() => parsePrintHash(window.location.hash));
-  const [showSplash, setShowSplash] = useState<boolean>(
-    () => !parsePrintHash(window.location.hash)
+  const [printRoute, setPrintRoute] = useState<ParsedPrintRoute | null>(() =>
+    typeof window !== 'undefined' ? parsePrintHash(window.location.hash) : null
+  );
+  const [showSplash, setShowSplash] = useState<boolean>(() =>
+    initialDb && initialStorageInfo
+      ? false
+      : typeof window !== 'undefined'
+        ? !parsePrintHash(window.location.hash)
+        : false
   );
 
   useEffect(() => {
@@ -166,11 +253,21 @@ export default function App() {
 
     return (
       <div className="min-h-screen bg-white">
-        <FormPrintRenderer
-          db={db}
-          formId={printRoute.formId}
-          recordId={printRoute.recordId}
-        />
+        {printRoute.kind === 'docs-return' ? (
+          <DocsReturnPrintView
+            db={db}
+            periodId={printRoute.periodId}
+            receiverType={printRoute.receiverType}
+            delegateName={printRoute.delegateName}
+            delegateId={printRoute.delegateId}
+          />
+        ) : (
+          <FormPrintRenderer
+            db={db}
+            formId={printRoute.formId}
+            recordId={printRoute.recordId}
+          />
+        )}
       </div>
     );
   }
@@ -360,6 +457,11 @@ export default function App() {
               {AR.app.metrics.activePeriods}:{' '}
               <strong className="text-emerald-700">{activePeriodsCount}</strong>
             </span>
+            <BackupReminderBell
+              settings={db.settings}
+              onOpenSettings={() => setActiveScreen('settings')}
+              now={now}
+            />
           </div>
         </header>
 
@@ -409,6 +511,7 @@ export default function App() {
           {activeScreen === 'reports' && (
             <ReportsScreen
               db={db}
+              isReadOnly={storageInfo.isReadOnlyMode}
               onOpenPersonProfile={handleOpenPersonProfile}
             />
           )}
