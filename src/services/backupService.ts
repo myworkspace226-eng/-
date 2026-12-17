@@ -31,13 +31,6 @@ export const backupService = {
     return window.printexAPI.createBackupZip(folder);
   },
 
-  async createBackupInFolder(targetFolderPath: string): Promise<BackupCreateResult> {
-    if (!window.printexAPI) {
-      throw new Error(DESKTOP_ONLY_BACKUP_ERROR);
-    }
-    return window.printexAPI.createBackupZip(targetFolderPath);
-  },
-
   async selectAndInspectBackupZip(): Promise<BackupInspectionResult | null> {
     if (!window.printexAPI) {
       throw new Error(DESKTOP_ONLY_BACKUP_ERROR);
@@ -65,15 +58,6 @@ export const backupService = {
     const folder = await window.printexAPI.selectFolder({ title });
     if (!folder) return null;
     return window.printexAPI.moveDataFolder(folder);
-  },
-
-  async moveDataFolderToPath(
-    destinationFolderPath: string
-  ): Promise<MoveDataFolderResult> {
-    if (!window.printexAPI) {
-      throw new Error(DESKTOP_ONLY_BACKUP_ERROR);
-    }
-    return window.printexAPI.moveDataFolder(destinationFolderPath);
   },
 
   async wipeAllData(payload: {

@@ -251,11 +251,6 @@ export function formatIdentityDisplay(person: PersonRecord): string {
   return `${person.passportNumber || '—'} (${person.passportCountry || 'غير محدد'})`;
 }
 
-export function formatDateArabic(isoDate?: string): string {
-  if (!isoDate) return '—';
-  return isoDate;
-}
-
 export function formatDateTimeArabic(isoTimestamp?: string): string {
   if (!isoTimestamp) return '—';
   const date = new Date(isoTimestamp);

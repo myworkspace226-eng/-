@@ -410,7 +410,6 @@ export const TrashSection: React.FC<TrashSectionProps> = ({
               <tbody className="divide-y divide-slate-200">
                 {filteredItems.map((item) => {
                   const primaryCode = item.payload?.primaryEmployeeCode;
-                  const isBusy = busyId === item.id;
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-50">

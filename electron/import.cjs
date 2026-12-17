@@ -1,5 +1,3 @@
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const XLSX = require('xlsx');
 const { createBackupZip } = require('./backup.cjs');

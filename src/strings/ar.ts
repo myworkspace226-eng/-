@@ -56,8 +56,6 @@ export const AR = {
     optional: '(اختياري)',
     requiredMark: '*',
     egp: 'ج.م',
-    yes: 'نعم',
-    no: 'لا',
     add: 'إضافة',
     delete: 'حذف',
     edit: 'تعديل',
@@ -72,19 +70,12 @@ export const AR = {
 
   hiring: {
     savedBannerTitle: 'تم قيد طلب التعيين بنجاح',
-    savedApplicantLabel: 'المتقدم:',
     savedAppNumberLabel: 'رقم الطلب:',
-    savedStatusLabel: 'الحالة:',
-    savedDefaultStatus: 'جديد',
-    openPersonFileButton: 'فتح ملف العامل',
-    registerAnotherButton: 'قيد متقدم آخر',
 
     identitySectionTitle: '1. التحقق من هوية المتقدم للعمل',
     identitySectionHint:
       'أدخل الرقم القومي للمصري أو رقم جواز السفر ودولة الإصدار للأجنبي قبل فتح طلب جديد.',
     newSearchButton: 'تحقق جديد',
-    nationalityEgyptian: 'مصري (الرقم القومي)',
-    nationalityForeign: 'أجنبي (جواز السفر + دولة الإصدار)',
     nationalIdLabel: 'الرقم القومي (14 رقمًا)',
     nationalIdPlaceholder: 'مثال: 29504151301234',
     passportNumberLabel: 'رقم جواز السفر',
@@ -102,7 +93,6 @@ export const AR = {
       'فلسطين',
     ],
 
-    returningBannerTitlePrefix: 'سبق له العمل أو التقديم بالمصنع — عدد فترات العمل:',
     returningBannerAppsPrefix: 'عدد الطلبات السابقة:',
     returningRegisteredName: 'الاسم المسجل:',
     returningIdentityLabel: 'الهوية:',
@@ -110,7 +100,6 @@ export const AR = {
       'سيتم قيد طلب تعيين جديد مستقل مع بقاء السجل السابق كما هو.',
     viewFullHistoryButton: 'عرض السجل الكامل',
 
-    bannedBannerTitle: 'تنبيه هام: هذا الشخص محظور من إعادة التعيين',
     bannedReasonPrefix: 'سبب الحظر:',
     bannedReasonFallback: 'غير محدد',
     rehireExceptionLabel: 'ملاحظة الموافقة الاستثنائية لإعادة التعيين',
@@ -118,11 +107,8 @@ export const AR = {
     rehireExceptionPlaceholder:
       'اكتب منطوق الموافقة الاستثنائية أو اسم المسؤول الذي أذن بإعادة التعيين...',
 
-    newApplicantNoticeTitle: 'متقدم جديد غير مسجل سابقًا',
     newApplicantNoticeHint: 'أكمل البيانات الأساسية ثم بيانات الطلب ومسوغات التعيين.',
 
-    personSectionTitle: '2. البيانات الأساسية للمتقدم',
-    updateContactCheckbox: 'تعديل بيانات الاتصال والعنوان في ملفه الحالي',
     fullNameArLabel: 'الاسم بالكامل (بالعربية)',
     fullNameArPlaceholder: 'الاسم رباعي بالعربية كما في البطاقة',
     fullNameEnLabel: 'الاسم بالإنجليزية (اختياري)',
@@ -159,7 +145,6 @@ export const AR = {
       'لم يبلغ السن',
     ] as const,
     militaryNotRequiredValue: 'غير مطلوب',
-    lastSalaryLabel: 'آخر أجر تقاضاه (ج.م)',
     lastSalaryPlaceholder: 'مثال: 5500',
     categoryLabel: 'الفئة',
     categorySelectDefault: '-- اختر الفئة --',
@@ -187,9 +172,7 @@ export const AR = {
     gapReturnBannerUnit: 'شهر',
     gapNewBannerPrefix: 'عامل سابق لكن انقطاعه >',
     gapNewBannerSuffix: 'شهر — سيُسجل تعيين جديد',
-    returningAutoBannerUnit: 'فترة سابقة',
     returningKindHintPrefix: 'تم استنتاج النوع بقاعدة مدة الانقطاع — قابل للتعديل يدويًا',
-    returningKindHintSuffix: '',
     applicantNotesLabel: 'ملاحظات طلب التوظيف',
     applicantNotesPlaceholder: 'ملاحظات خاصة بهذا التقديم (الوردية، التزكية، إلخ)...',
 
@@ -221,8 +204,6 @@ export const AR = {
       addressRequired: 'العنوان مطلوب.',
       stationRequired: 'محطة المواصلات مطلوبة.',
       registrationDateRequired: 'تاريخ التقديم مطلوب.',
-      rehireExceptionRequired:
-        'هذا المتقدم محظور من إعادة التعيين؛ لا يمكن الحفظ دون كتابة موافقة استثنائية صريحة.',
       imageCompressFallback: 'تعذر تجهيز الصورة المرفقة.',
       saveFallback: 'تعذر حفظ طلب التعيين. تأكد من صلاحيات مجلد البيانات.',
     },
@@ -249,10 +230,6 @@ export const AR = {
     returningBannerTitlePrefix: {
       male: 'سبق له العمل أو التقديم بالمصنع — عدد فترات العمل:',
       female: 'سبق لها العمل أو التقديم بالمصنع — عدد فترات العمل:',
-    },
-    returningAutoBannerPrefix: {
-      male: 'عامل سابق — سيتم تسجيلها كعودة بعد',
-      female: 'عاملة سابقة — سيتم تسجيلها كعودة بعد',
     },
     bannedBannerTitle: {
       male: 'تنبيه هام: هذا الشخص محظور من إعادة التعيين',
@@ -342,9 +319,6 @@ export const AR = {
     actualStartDateLabel: 'تاريخ بدء العمل الفعلي',
     employeeCodeLabel: 'الكود الوظيفي',
     suggestedCodeHintPrefix: 'الاقتراح التلقائي:',
-    activePersonConflictPrefix:
-      'لا يمكن تسجيل بدء العمل: هذا العامل على رأس العمل حاليًا بكود',
-    activePersonConflictSuffix: '— يجب إنهاء خدمته أولًا قبل فتح فترة عمل جديدة.',
     codeActiveConflictPrefix: 'ممنوع الحفظ: هذا الكود يحمله حاليًا عامل على رأس العمل:',
     codeHistoricalNoticePrefix:
       'تنبيه: هذا الكود ظهر سابقًا في فترات تاريخية مغلقة (مسموح بإعادة استخدامه):',
@@ -370,7 +344,6 @@ export const AR = {
     docsHideViewButton: 'إخفاء العرض',
     docsEditButton: 'تعديل المسوغات',
     docsCloseEditButton: 'إغلاق التعديل',
-    docsHideButton: 'إخفاء المسوغات',
     docsSaveButton: 'حفظ تعديل المسوغات',
     docsSaveDisabledHint: 'عدّل أي بند أولًا لتفعيل الحفظ',
     docsEgyptianBadge: 'قائمة المصريين',
@@ -436,10 +409,6 @@ export const AR = {
       periodUnit: 'فترة',
       appUnit: 'طلب',
       statusActive: 'على رأس العمل',
-      statusLatestAppPrefix: 'آخر طلب:',
-      statusRegistered: 'مسجل',
-      statusBannedBadge: 'محظور',
-      statusArchivedBadge: 'مؤرشف',
       quickExitBadge: 'خروج سريع',
       missingDataBadge: 'بيانات ناقصة',
       missingTooltipPrefix: 'ينقص:',
@@ -460,7 +429,6 @@ export const AR = {
       editBasicInfo: 'تعديل البيانات',
       quickCompleteButton: 'استكمال سريع',
       quickCompleteTitle: 'استكمال البيانات الناقصة',
-      quickCompleteHint: 'تظهر هنا الحقول الناقصة فقط لهذا العامل لتسهيل استكمالها بسرعة.',
       quickCompleteEmpty: 'جميع البيانات الأساسية لهذا الملف مكتملة بالفعل.',
       quickCompleteSaved: 'تم استكمال وحفظ البيانات بنجاح.',
       quickCompleteStartDateLabel: 'تاريخ بدء العمل الفعلي',
@@ -470,11 +438,8 @@ export const AR = {
       banButton: 'حظر من التعيين',
       unarchiveButton: 'إلغاء الأرشفة',
       archiveButton: 'أرشفة الملف',
-      bannedTitle: 'محظور من إعادة التعيين',
       bannedReasonPrefix: 'السبب:',
       bannedReasonFallback: 'غير محدد',
-      nationalityEgyptian: 'مصري',
-      nationalityForeignPrefix: 'أجنبي',
       phoneLabel: 'المحمول',
       stationLabel: 'محطة المواصلات',
       previousJobLabel: 'المهنة السابقة',
@@ -484,7 +449,6 @@ export const AR = {
       religionLabel: 'الديانة',
       militaryStatusLabel: 'الموقف من التجنيد',
       educationLevelLabel: 'المؤهل الدراسي',
-      lastSalaryLabel: 'آخر أجر تقاضاه',
       notesLabel: 'ملاحظات عامة',
 
       periodsSectionTitle: 'فترات العمل بالمصنع',
@@ -505,11 +469,8 @@ export const AR = {
       noApps: 'لا توجد طلبات توظيف مسجلة لهذا الشخص.',
       appNumberPrefix: 'طلب رقم',
       appRegDatePrefix: 'تاريخ التقديم:',
-      appStatusPrefix: 'الحالة:',
       continueAppButton: 'قرار المدير / بدء العمل',
       hideWorkflowButton: 'إخفاء الإجراء',
-      toggleDocsHide: 'إخفاء المسوغات',
-      toggleDocsShowPrefix: 'المسوغات',
       toggleAttachmentsPrefix: 'المرفقات',
       deptLabel: 'القسم:',
       jobLabel: 'الوظيفة:',
@@ -565,8 +526,6 @@ export const AR = {
         exitNotePlaceholder: 'تفاصيل إضافية عن انتهاء الخدمة...',
         banOnExitLabel: 'حظر هذا العامل من إعادة التعيين مستقبلًا',
         banOnExitReasonPlaceholder: 'اكتب سبب الحظر...',
-        exitDateRequired: 'تاريخ انتهاء الخدمة مطلوب.',
-        banReasonRequired: 'يجب كتابة سبب الحظر عند تفعيل خيار الحظر.',
         submitButton: 'تأكيد إنهاء الخدمة',
         savedSuccessTitle: 'تم تسجيل إنهاء الخدمة بنجاح',
         savedSuccessHint: 'يمكنك الآن طباعة إقرار استلام المستندات الأصلية للعامل أو إغلاق النافذة.',
@@ -638,7 +597,6 @@ export const AR = {
     noActiveWorkers: 'لا يوجد عمال على رأس العمل حاليًا.',
     noMatchingActiveWorkers: 'لا يوجد عامل على رأس العمل مطابق لبحثك.',
     selectWorkerHint: 'اختر العامل من القائمة لإغلاق فترة عمله الحالية.',
-    selectedWorkerCardTitle: 'بيانات الفترة النشطة المحددة',
     exitFormTitle: 'بيانات إنهاء الخدمة',
     exitSuccessBanner: 'تم تسجيل خروج العامل وإغلاق فترة عمله بنجاح، مع بقاء سجله محفوظًا.',
 
@@ -811,7 +769,6 @@ export const AR = {
     rehireGapError: 'يرجى إدخال عدد شهور صحيح (يُقصّ تلقائيًا بين 1 و24).',
     rehireGapAuditLabel: 'إعدادات قاعدة الانقطاع',
     rehireGapAuditField: 'مدة الانقطاع للعودة (شهور)',
-    maleOnlyDocsTitle: 'بنود مسوغات التعيين (تحديد البنود الخاصة بالذكور فقط)',
     maleOnlyDocsHint:
       'البنود المحددة بـ«للذكور فقط» تُقفل تلقائيًا وتُعرض كـ«غير منطبق — إناث» عند قيد متقدمة أنثى ولا تُحسب ضمن المسوغات الناقصة.',
     maleOnlyDocCheckboxLabel: 'للذكور فقط',
@@ -843,8 +800,6 @@ export const AR = {
     movingFolderButton: 'جاري النقل والتحقق...',
     moveFolderDialogTitle: 'اختر المجلد المحلي الجديد لحفظ البيانات',
     moveSuccessPrefix: 'تم نقل مجلد البيانات والتحقق من سلامته بنجاح إلى:',
-    moveOldFolderReminder:
-      'امسح المجلد القديم يدويًا من OneDrive وسلة محذوفاته',
 
     manualBackupTitle: 'حفظ نسخة احتياطية الآن',
     manualBackupHint:
@@ -965,12 +920,9 @@ export const AR = {
       byReligion: 'و. التعيينات بالديانة',
       missingFiles: 'ز. الملفات الناقصة',
     },
-    returningBadge: 'عائد',
-    newBadge: 'جديد',
     noDataInPeriod: 'لا توجد بيانات مطابقة للفترة والفلاتر المحددة.',
     summaryLabels: {
       totalHires: 'إجمالي التعيينات الجديدة:',
-      returningHires: 'منهم عائدون:',
       totalLeavers: 'إجمالي المغادرين:',
       totalReturningWorkers: 'إجمالي من عملوا أكثر من مرة:',
       totalMissingSalary: 'طلبات بدون راتب معتمد:',
@@ -985,9 +937,6 @@ export const AR = {
       newHiresOnly: 'تعيينات جديدة',
       returningHiresCard: 'عودات',
       totalHiresCard: 'الإجمالي',
-      firstTimeHires: 'منضم لأول مرة',
-      returningHires: 'عائدون',
-      departmentsCount: 'الأقسام المشاركة',
       topExitReason: 'أكثر سبب تكرارًا',
       topExitShare: 'نسبة السبب الأعلى',
       exitReasonsCount: 'عدد أسباب الترك',
@@ -1095,14 +1044,12 @@ export const AR = {
   },
 
   forms: {
-    versionLabel: '1.8.4',
+    versionLabel: '1.8.5',
     currencyWord: 'جنيه مصري',
     phonePrefix: 'هاتف:',
     continuationBadge: 'تابع',
     auditFieldName: 'طباعة نموذج',
     signatureDateLabel: 'التاريخ:',
-    nationalityEgyptian: 'مصري',
-    nationalityForeign: 'أجنبي',
 
     titles: {
       hiring: 'استمارة طلب التعيين',
@@ -1127,7 +1074,6 @@ export const AR = {
 
     sections: {
       personal: '① البيانات الشخصية',
-      education: '② التعليم',
       employment: '③ بيانات التعيين',
       notes: 'ملاحظات',
       signatures: '④ التوقيعات والاعتماد',
@@ -1137,7 +1083,6 @@ export const AR = {
       applicationNumber: 'رقم الطلب',
       category: 'الفئة',
       printedAt: 'تاريخ الطباعة',
-      registrationDate: 'تاريخ التقديم',
       fullNameAr: 'الاسم بالعربية',
       fullNameEn: 'الاسم بالإنجليزية',
       nationality: 'الجنسية',
@@ -1151,7 +1096,6 @@ export const AR = {
       phone: 'رقم المحمول',
       address: 'العنوان',
       station: 'محطة المواصلات',
-      lastSalary: 'آخر أجر تقاضاه',
       educationLevel: 'المؤهل الدراسي',
       department: 'القسم',
       jobTitleAssigned: 'الوظيفة المعيّن عليها (المسمى الوظيفي)',
@@ -1164,7 +1108,6 @@ export const AR = {
       kindReturn: 'عودة',
       salary: 'الراتب',
       gmSalaryApproval: 'اعتماد مدير عام الشركة على الراتب',
-      notes: 'ملاحظات',
       notRequired: 'غير مطلوب',
     },
 
@@ -1172,12 +1115,10 @@ export const AR = {
       gmApproval: 'مدير عام الشركة — الموافقة على التعيين',
       deptManagerTest: 'مدير القسم — الاختبار العملي',
       hrManagerStart: 'مدير الموارد البشرية — الاعتماد وبدء العمل',
-      workerSignature: 'توقيع العامل / المتقدم',
     },
 
     controlFooterCodePrefix: 'نموذج HR-01 /',
     controlFooterVersionPrefix: 'إصدار',
-    controlFooterApprovalNotice: 'تاريخ الموافقة ليس تاريخ بدء العمل',
 
     preview: {
       titlePrefix: 'معاينة قبل الطباعة —',
@@ -1232,7 +1173,6 @@ export const AR = {
     commitButtonPrefix: 'اعتماد واستيراد',
     committingButton: 'جاري أخذ نسخة أمان والاستيراد...',
     cancelPreviewButton: 'إلغاء المعاينة',
-    noImportableRows: 'لا توجد صفوف صالحة للاستيراد حاليًا.',
     commitSuccessPrefix: 'تم الاستيراد الذرّي بنجاح:',
     workersUnit: 'عامل',
     safetyBackupLabel: 'نسخة الأمان التلقائية:',
