@@ -49,6 +49,7 @@ import {
   resolveMaritalOptions,
   resolveReligionOptions,
   validateNationalId,
+  validateOptionalStation,
   validatePassport,
   validatePhone,
 } from '../utils/validation';
@@ -65,11 +66,20 @@ import {
   storageService,
 } from '../services/storageService';
 import {
+  COUNTRY_OPTIONS,
+  MAX_COUNTRY_LENGTH,
+  OTHER_COUNTRY_VALUE,
+  resolveCountryFormState,
+  sanitizeCountryInput,
+} from '../utils/countryOptions';
+import { resolveEnglishName } from '../utils/nameDictionary';
+import {
   applyQuickCompletePerson,
   endPeriod,
   findTrashedItemsByEmployeeCode,
   getPersonMissingFields,
   listMissingDocsWorkers,
+  personUnderPracticalTest,
   softDeleteApplication,
   softDeletePerson,
 } from '../services/hrOperations';
@@ -317,6 +327,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
     lastSalary: '',
     notes: '',
   });
+  const [editCountrySelect, setEditCountrySelect] = useState('');
+  const [editCountryOther, setEditCountryOther] = useState('');
+  const [editEnglishWasAuto, setEditEnglishWasAuto] = useState(false);
   const [editErrors, setEditErrors] = useState<Record<string, string>>({});
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -689,6 +702,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
       lastSalary: person.lastSalary !== undefined ? String(person.lastSalary) : '',
       notes: person.notes,
     });
+    const countryState = resolveCountryFormState(person.passportCountry);
+    setEditCountrySelect(countryState.selectValue);
+    setEditCountryOther(countryState.otherValue);
+    setEditEnglishWasAuto(false);
     setEditErrors({});
   };
 
@@ -706,9 +723,12 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
       }
     }
 
+    let resolvedEditCountry = '';
     if (!editingPerson.isQuickExitRecord) {
       const phoneErr = validatePhone(editForm.phone);
       if (phoneErr) errs.phone = phoneErr;
+      const stationErr = validateOptionalStation(editForm.station, db.settings.stations);
+      if (stationErr) errs.station = stationErr;
       if (!editForm.address.trim()) errs.address = AR.hiring.errors.addressRequired;
 
       if (editingPerson.nationalityType === 'egyptian') {
@@ -723,12 +743,31 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         );
         if (duplicate) errs.nationalId = AR.people.profile.editModal.duplicateNationalId;
       } else {
+        if (editCountrySelect === OTHER_COUNTRY_VALUE) {
+          const checked = sanitizeCountryInput(editCountryOther);
+          if (!checked.ok) {
+            errs.passportCountry =
+              checked.errorKey === 'empty'
+                ? AR.hiring.passportCountryOtherEmptyError
+                : checked.errorKey === 'tooLong'
+                  ? AR.hiring.passportCountryOtherTooLongError
+                  : checked.errorKey === 'controlChars'
+                    ? AR.hiring.passportCountryOtherControlCharsError
+                    : AR.hiring.passportCountryOtherReservedError;
+          } else {
+            resolvedEditCountry = checked.value;
+          }
+        } else {
+          resolvedEditCountry = editCountrySelect.trim();
+        }
         const passErr = validatePassport(
           editForm.passportNumber,
-          editForm.passportCountry
+          resolvedEditCountry
         );
         if (passErr.passportNumber) errs.passportNumber = passErr.passportNumber;
-        if (passErr.passportCountry) errs.passportCountry = passErr.passportCountry;
+        if (!errs.passportCountry && passErr.passportCountry) {
+          errs.passportCountry = passErr.passportCountry;
+        }
       }
     }
 
@@ -780,7 +819,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
         track(
           AR.people.profile.editModal.auditFieldPassport,
           `${editingPerson.passportNumber || ''} (${editingPerson.passportCountry || ''})`,
-          `${editForm.passportNumber.trim()} (${editForm.passportCountry.trim()})`
+          `${editForm.passportNumber.trim()} (${resolvedEditCountry})`
         );
       }
 
@@ -817,7 +856,7 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                   : undefined,
               passportCountry:
                 p.nationalityType === 'foreign'
-                  ? editForm.passportCountry.trim()
+                  ? resolvedEditCountry
                   : undefined,
               phone: editForm.phone.trim(),
               address: editForm.address.trim(),
@@ -1721,9 +1760,24 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                     <input
                       type="text"
                       value={editForm.fullNameAr}
-                      onChange={(e) =>
-                        setEditForm({ ...editForm, fullNameAr: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const nextAr = e.target.value;
+                        if (isReadOnly) {
+                          setEditForm({ ...editForm, fullNameAr: nextAr });
+                          return;
+                        }
+                        const resolved = resolveEnglishName(
+                          nextAr,
+                          editForm.fullNameEn,
+                          editEnglishWasAuto
+                        );
+                        setEditForm({
+                          ...editForm,
+                          fullNameAr: nextAr,
+                          fullNameEn: resolved.english,
+                        });
+                        setEditEnglishWasAuto(resolved.wasAuto);
+                      }}
                       className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                     />
                     {editErrors.fullNameAr && (
@@ -1737,9 +1791,10 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                     <input
                       type="text"
                       value={editForm.fullNameEn}
-                      onChange={(e) =>
-                        setEditForm({ ...editForm, fullNameEn: e.target.value })
-                      }
+                      onChange={(e) => {
+                        setEditForm({ ...editForm, fullNameEn: e.target.value });
+                        setEditEnglishWasAuto(false);
+                      }}
                       className="w-full px-3 py-1.5 text-sm ltr-field border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                     />
                   </div>
@@ -1795,17 +1850,50 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
                             {AR.people.profile.editModal.passportCountry}
                           </label>
-                          <input
-                            type="text"
-                            value={editForm.passportCountry}
-                            onChange={(e) =>
-                              setEditForm({
-                                ...editForm,
-                                passportCountry: e.target.value,
-                              })
-                            }
-                            className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
-                          />
+                          <select
+                            value={editCountrySelect}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditCountrySelect(val);
+                              if (val !== OTHER_COUNTRY_VALUE) {
+                                setEditCountryOther('');
+                                setEditForm({ ...editForm, passportCountry: val });
+                              }
+                              if (editErrors.passportCountry) {
+                                setEditErrors({ ...editErrors, passportCountry: '' });
+                              }
+                            }}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                          >
+                            <option value="">{AR.hiring.passportCountrySelectDefault}</option>
+                            {COUNTRY_OPTIONS.map((country) => (
+                              <option key={country} value={country}>
+                                {country}
+                              </option>
+                            ))}
+                            <option value={OTHER_COUNTRY_VALUE}>
+                              {AR.hiring.passportCountryOtherOption}
+                            </option>
+                          </select>
+                          {editCountrySelect === OTHER_COUNTRY_VALUE && (
+                            <input
+                              type="text"
+                              maxLength={MAX_COUNTRY_LENGTH}
+                              value={editCountryOther}
+                              onChange={(e) => {
+                                setEditCountryOther(e.target.value);
+                                setEditForm({
+                                  ...editForm,
+                                  passportCountry: e.target.value,
+                                });
+                                if (editErrors.passportCountry) {
+                                  setEditErrors({ ...editErrors, passportCountry: '' });
+                                }
+                              }}
+                              placeholder={AR.hiring.passportCountryOtherPlaceholder}
+                              className="mt-1.5 w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
+                            />
+                          )}
                           {editErrors.passportCountry && (
                             <p className="mt-1 text-xs text-red-700">
                               {editErrors.passportCountry}
@@ -1844,6 +1932,9 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       }
                       className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded focus:border-[#14476B] focus:outline-none"
                     />
+                    {editErrors.station && (
+                      <p className="mt-1 text-xs text-red-700">{editErrors.station}</p>
+                    )}
                   </div>
 
                   <div className="sm:col-span-2">
@@ -3035,8 +3126,15 @@ export const PeopleScreen: React.FC<PeopleScreenProps> = ({
                       className="hover:bg-slate-50 cursor-pointer transition-colors"
                     >
                       <td className="px-3.5 py-2">
-                        <div className="font-semibold text-slate-900">
-                          {person.fullNameAr}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900">
+                            {person.fullNameAr}
+                          </span>
+                          {personUnderPracticalTest(db, person.id) && (
+                            <span className="px-2 py-0.5 text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-300 rounded">
+                              {AR.people.table.underPracticalTestBadge}
+                            </span>
+                          )}
                         </div>
                         {person.fullNameEn && (
                           <div className="text-[11px] text-slate-500 ltr-field text-right">

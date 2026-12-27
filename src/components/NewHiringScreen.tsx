@@ -37,6 +37,7 @@ import {
   resolveMaritalOptions,
   resolveReligionOptions,
   validateNationalId,
+  validateOptionalStation,
   validatePassport,
   validatePhone,
 } from '../utils/validation';
@@ -44,7 +45,17 @@ import {
   deriveGenderFromEgyptianId,
   isMilitaryRequired,
 } from '../utils/printFormatters';
-import { inferApplicationKind } from '../services/hrOperations';
+import {
+  getApplicableDocItemsForIdentity,
+  inferApplicationKind,
+} from '../services/hrOperations';
+import {
+  COUNTRY_OPTIONS,
+  MAX_COUNTRY_LENGTH,
+  OTHER_COUNTRY_VALUE,
+  sanitizeCountryInput,
+} from '../utils/countryOptions';
+import { resolveEnglishName } from '../utils/nameDictionary';
 import { storageService } from '../services/storageService';
 import { PersonHistoryModal } from './PersonHistoryModal';
 import { ApplicationWorkflowPanel } from './ApplicationWorkflowPanel';
@@ -87,16 +98,18 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [nationalityType, setNationalityType] = useState<NationalityType>('egyptian');
   const [nationalIdInput, setNationalIdInput] = useState('');
   const [passportNumberInput, setPassportNumberInput] = useState('');
-  const [passportCountryInput, setPassportCountryInput] = useState('');
+  const [passportCountrySelect, setPassportCountrySelect] = useState('');
+  const [passportCountryOther, setPassportCountryOther] = useState('');
   const [lookupExecuted, setLookupExecuted] = useState(false);
   const [matchedPerson, setMatchedPerson] = useState<PersonRecord | null>(null);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
 
   const [fullNameAr, setFullNameAr] = useState('');
   const [fullNameEn, setFullNameEn] = useState('');
+  const [englishWasAuto, setEnglishWasAuto] = useState(false);
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [station, setStation] = useState(db.settings.stations[0] || '');
+  const [station, setStation] = useState('');
   const [customStation, setCustomStation] = useState('');
   const [previousJob, setPreviousJob] = useState('');
   const [educationLevel, setEducationLevel] = useState('');
@@ -118,7 +131,9 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const [rehireExceptionNote, setRehireExceptionNote] = useState('');
 
   const [checklist, setChecklist] = useState<DocumentChecklistItem[]>(() =>
-    normalizeDocumentsChecklist(db.settings.documentItems)
+    normalizeDocumentsChecklist(
+      getApplicableDocItemsForIdentity('egyptian', undefined, db.settings)
+    )
   );
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const [isCompressing, setIsCompressing] = useState(false);
@@ -159,10 +174,6 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     );
   }, [db.applications, matchedPerson]);
 
-  const resetChecklist = () => {
-    setChecklist(normalizeDocumentsChecklist(db.settings.documentItems));
-  };
-
   const derivedEgyptianGender = useMemo(() => {
     if (nationalityType !== 'egyptian') return undefined;
     return deriveGenderFromEgyptianId(nationalIdInput);
@@ -172,6 +183,51 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     nationalityType === 'egyptian'
       ? derivedEgyptianGender || matchedPerson?.gender
       : gender || undefined;
+
+  const applicableDocItems = useMemo(
+    () =>
+      getApplicableDocItemsForIdentity(
+        nationalityType,
+        effectiveGender,
+        db.settings
+      ),
+    [nationalityType, effectiveGender, db.settings]
+  );
+
+  const resetChecklist = (nextNationality: NationalityType = nationalityType) => {
+    setChecklist(
+      normalizeDocumentsChecklist(
+        getApplicableDocItemsForIdentity(
+          nextNationality,
+          effectiveGender,
+          db.settings
+        )
+      )
+    );
+  };
+
+  const resolveCountryErrorMessage = (
+    errorKey: 'empty' | 'tooLong' | 'controlChars' | 'reserved'
+  ): string => {
+    switch (errorKey) {
+      case 'empty':
+        return AR.hiring.passportCountryOtherEmptyError;
+      case 'tooLong':
+        return AR.hiring.passportCountryOtherTooLongError;
+      case 'controlChars':
+        return AR.hiring.passportCountryOtherControlCharsError;
+      case 'reserved':
+        return AR.hiring.passportCountryOtherReservedError;
+    }
+  };
+
+  const resolvePassportCountryForLookup = (): string => {
+    if (passportCountrySelect === OTHER_COUNTRY_VALUE) {
+      const checked = sanitizeCountryInput(passportCountryOther);
+      return checked.ok ? checked.value : '';
+    }
+    return passportCountrySelect.trim();
+  };
 
   const maritalOptions = useMemo(
     () => resolveMaritalOptions(effectiveGender),
@@ -183,13 +239,15 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     [effectiveGender]
   );
 
+  const resolvedCountryForLookup = resolvePassportCountryForLookup();
+
   const inferredKindInfo = useMemo(
     () =>
       inferApplicationKind(db, {
         nationalityType,
         nationalId: nationalIdInput,
         passportNumber: passportNumberInput,
-        passportCountry: passportCountryInput,
+        passportCountry: resolvedCountryForLookup,
         personId: matchedPerson?.id,
         referenceDate: registrationDate,
       }),
@@ -198,7 +256,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       nationalityType,
       nationalIdInput,
       passportNumberInput,
-      passportCountryInput,
+      resolvedCountryForLookup,
       matchedPerson?.id,
       registrationDate,
     ]
@@ -221,12 +279,12 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
 
   useEffect(() => {
     setChecklist((prev) =>
-      normalizeDocumentsChecklist(db.settings.documentItems, prev, {
+      normalizeDocumentsChecklist(applicableDocItems, prev, {
         gender: effectiveGender,
         maleOnlyDocLabels: db.settings.maleOnlyDocLabels,
       })
     );
-  }, [effectiveGender, db.settings.documentItems, db.settings.maleOnlyDocLabels]);
+  }, [applicableDocItems, effectiveGender, db.settings.maleOnlyDocLabels]);
 
   const showMilitaryField =
     nationalityType === 'egyptian' && effectiveGender === 'ذكر';
@@ -234,14 +292,16 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
   const resetWholeForm = () => {
     setNationalIdInput('');
     setPassportNumberInput('');
-    setPassportCountryInput('');
+    setPassportCountrySelect('');
+    setPassportCountryOther('');
     setLookupExecuted(false);
     setMatchedPerson(null);
     setFullNameAr('');
     setFullNameEn('');
+    setEnglishWasAuto(false);
     setPhone('');
     setAddress('');
-    setStation(db.settings.stations[0] || '');
+    setStation('');
     setCustomStation('');
     setPreviousJob('');
     setEducationLevel('');
@@ -271,13 +331,29 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     setSavedSuccessInfo(null);
 
     const nextErrors: FieldErrors = {};
+    let effectivePassportCountry = '';
     if (nationalityType === 'egyptian') {
       const idErr = validateNationalId(nationalIdInput);
       if (idErr) nextErrors.nationalId = idErr;
     } else {
-      const passErr = validatePassport(passportNumberInput, passportCountryInput);
+      if (passportCountrySelect === OTHER_COUNTRY_VALUE) {
+        const checked = sanitizeCountryInput(passportCountryOther);
+        if (!checked.ok) {
+          nextErrors.passportCountry = resolveCountryErrorMessage(checked.errorKey);
+        } else {
+          effectivePassportCountry = checked.value;
+        }
+      } else {
+        effectivePassportCountry = passportCountrySelect.trim();
+      }
+      const passErr = validatePassport(
+        passportNumberInput,
+        effectivePassportCountry
+      );
       if (passErr.passportNumber) nextErrors.passportNumber = passErr.passportNumber;
-      if (passErr.passportCountry) nextErrors.passportCountry = passErr.passportCountry;
+      if (!nextErrors.passportCountry && passErr.passportCountry) {
+        nextErrors.passportCountry = passErr.passportCountry;
+      }
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -292,7 +368,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       nationalityType,
       nationalId: nationalIdInput,
       passportNumber: passportNumberInput,
-      passportCountry: passportCountryInput,
+      passportCountry: effectivePassportCountry,
     });
 
     setLookupExecuted(true);
@@ -304,7 +380,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
             nationalityType,
             nationalId: nationalIdInput,
             passportNumber: passportNumberInput,
-            passportCountry: passportCountryInput,
+            passportCountry: effectivePassportCountry,
             referenceDate: registrationDate,
           }
     );
@@ -319,6 +395,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       setMatchedPerson(found);
       setFullNameAr(found.fullNameAr);
       setFullNameEn(found.fullNameEn);
+      setEnglishWasAuto(false);
       setPhone(found.phone);
       setAddress(found.address);
       const isListedStation = db.settings.stations.includes(found.station);
@@ -353,9 +430,10 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       setMatchedPerson(null);
       setFullNameAr('');
       setFullNameEn('');
+      setEnglishWasAuto(false);
       setPhone('');
       setAddress('');
-      setStation(db.settings.stations[0] || '');
+      setStation('');
       setCustomStation('');
       setPreviousJob('');
       setEducationLevel('');
@@ -383,6 +461,22 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
     }
 
     const nextErrors: FieldErrors = {};
+    let validatedPassportCountry = '';
+    if (nationalityType === 'foreign') {
+      if (passportCountrySelect === OTHER_COUNTRY_VALUE) {
+        const checked = sanitizeCountryInput(passportCountryOther);
+        if (!checked.ok) {
+          nextErrors.passportCountry = resolveCountryErrorMessage(checked.errorKey);
+        } else {
+          validatedPassportCountry = checked.value;
+        }
+      } else {
+        validatedPassportCountry = passportCountrySelect.trim();
+        if (!validatedPassportCountry) {
+          nextErrors.passportCountry = AR.hiring.passportCountryOtherEmptyError;
+        }
+      }
+    }
     const effectiveStation =
       station === '__custom__' ? customStation.trim() : station.trim();
 
@@ -397,8 +491,12 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
       if (!address.trim()) {
         nextErrors.address = AR.hiring.errors.addressRequired;
       }
-      if (!effectiveStation) {
-        nextErrors.station = AR.hiring.errors.stationRequired;
+      const stationErr = validateOptionalStation(
+        effectiveStation,
+        db.settings.stations
+      );
+      if (stationErr) {
+        nextErrors.station = stationErr;
       }
       if (lastSalary.trim()) {
         const parsedLastSalary = Number(lastSalary.trim());
@@ -511,7 +609,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
           passportNumber:
             nationalityType === 'foreign' ? passportNumberInput.trim() : undefined,
           passportCountry:
-            nationalityType === 'foreign' ? passportCountryInput.trim() : undefined,
+            nationalityType === 'foreign' ? validatedPassportCountry : undefined,
           birthDate:
             nationalityType === 'foreign' && foreignBirthDate.trim()
               ? foreignBirthDate.trim()
@@ -634,7 +732,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
           ? rehireExceptionNote.trim()
           : undefined,
         documentsChecklist: normalizeDocumentsChecklist(
-          db.settings.documentItems,
+          applicableDocItems,
           checklist,
           {
             gender: resolvedGenderForSave || matchedPerson?.gender,
@@ -818,6 +916,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   setManualPreviousPeriodsInput('');
                   setGender('');
                   setMilitaryStatus('');
+                  resetChecklist('egyptian');
                 }}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   nationalityType === 'egyptian'
@@ -837,6 +936,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   setManualPreviousPeriodsInput('');
                   setGender('');
                   setMilitaryStatus('');
+                  resetChecklist('foreign');
                 }}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   nationalityType === 'foreign'
@@ -983,28 +1083,53 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                       {AR.hiring.passportCountryLabel}{' '}
                       <span className="text-red-600">{AR.common.requiredMark}</span>
                     </label>
-                    <input
-                      type="text"
-                      list="passport-countries"
-                      value={passportCountryInput}
+                    <select
+                      value={passportCountrySelect}
                       onChange={(e) => {
-                        setPassportCountryInput(e.target.value);
+                        const val = e.target.value;
+                        setPassportCountrySelect(val);
+                        if (val !== OTHER_COUNTRY_VALUE) {
+                          setPassportCountryOther('');
+                        }
                         if (errors.passportCountry) {
                           setErrors({ ...errors, passportCountry: undefined });
                         }
                       }}
-                      placeholder={AR.hiring.passportCountryPlaceholder}
                       className={`w-full px-3 py-2 text-sm bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
                         errors.passportCountry
                           ? 'border-red-500 focus:border-red-500'
                           : 'border-slate-300 focus:border-[#14476B]'
                       }`}
-                    />
-                    <datalist id="passport-countries">
-                      {AR.hiring.suggestedCountries.map((country) => (
-                        <option key={country} value={country} />
+                    >
+                      <option value="">{AR.hiring.passportCountrySelectDefault}</option>
+                      {COUNTRY_OPTIONS.map((country) => (
+                        <option key={country} value={country}>
+                          {country}
+                        </option>
                       ))}
-                    </datalist>
+                      <option value={OTHER_COUNTRY_VALUE}>
+                        {AR.hiring.passportCountryOtherOption}
+                      </option>
+                    </select>
+                    {passportCountrySelect === OTHER_COUNTRY_VALUE && (
+                      <input
+                        type="text"
+                        maxLength={MAX_COUNTRY_LENGTH}
+                        value={passportCountryOther}
+                        onChange={(e) => {
+                          setPassportCountryOther(e.target.value);
+                          if (errors.passportCountry) {
+                            setErrors({ ...errors, passportCountry: undefined });
+                          }
+                        }}
+                        placeholder={AR.hiring.passportCountryOtherPlaceholder}
+                        className={`mt-1.5 w-full px-3 py-2 text-sm bg-white border rounded focus:outline-none focus:ring-2 focus:ring-[#14476B]/20 ${
+                          errors.passportCountry
+                            ? 'border-red-500 focus:border-red-500'
+                            : 'border-slate-300 focus:border-[#14476B]'
+                        }`}
+                      />
+                    )}
                     {errors.passportCountry && (
                       <p className="mt-1 text-xs font-medium text-red-700">
                         {errors.passportCountry}
@@ -1198,7 +1323,15 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   value={fullNameAr}
                   disabled={Boolean(matchedPerson && !updateExistingContact)}
                   onChange={(e) => {
-                    setFullNameAr(e.target.value);
+                    const nextAr = e.target.value;
+                    setFullNameAr(nextAr);
+                    if (!isReadOnly) {
+                      const resolved = resolveEnglishName(nextAr, fullNameEn, englishWasAuto);
+                      if (resolved.english !== fullNameEn) {
+                        setFullNameEn(resolved.english);
+                      }
+                      setEnglishWasAuto(resolved.wasAuto);
+                    }
                     if (errors.fullNameAr) setErrors({ ...errors, fullNameAr: undefined });
                   }}
                   placeholder={AR.hiring.fullNameArPlaceholder}
@@ -1223,7 +1356,10 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
                   type="text"
                   value={fullNameEn}
                   disabled={Boolean(matchedPerson && !updateExistingContact)}
-                  onChange={(e) => setFullNameEn(e.target.value)}
+                  onChange={(e) => {
+                    setFullNameEn(e.target.value);
+                    setEnglishWasAuto(false);
+                  }}
                   placeholder={AR.hiring.fullNameEnPlaceholder}
                   className="w-full px-3 py-1.5 text-sm ltr-field border border-slate-300 rounded focus:outline-none focus:border-[#14476B] focus:ring-2 focus:ring-[#14476B]/20 disabled:bg-slate-50 disabled:text-slate-600"
                 />
@@ -1231,8 +1367,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {AR.hiring.phoneLabel}{' '}
-                  <span className="text-red-600">{AR.common.requiredMark}</span>
+                  {AR.hiring.phoneLabel}
                 </label>
                 <input
                   type="text"
@@ -1257,8 +1392,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {AR.hiring.stationLabel}{' '}
-                  <span className="text-red-600">{AR.common.requiredMark}</span>
+                  {AR.hiring.stationLabel}
                 </label>
                 <select
                   value={station}
@@ -1677,7 +1811,7 @@ export const NewHiringScreen: React.FC<NewHiringScreenProps> = ({
           {/* Documents Checklist & Attachments (Shared Editor) */}
           <DocumentsEditor
             mode="inline-wizard"
-            documentItems={db.settings.documentItems}
+            documentItems={applicableDocItems}
             checklist={checklist}
             onChecklistChange={setChecklist}
             gender={effectiveGender || ''}

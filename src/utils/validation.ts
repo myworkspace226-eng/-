@@ -197,10 +197,27 @@ export function findPersonByIdentity(
 export function validatePhone(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) {
-    return 'رقم المحمول مطلوب.';
+    return null;
   }
-  if (!/^[0-9+\-\s()]{8,20}$/.test(trimmed)) {
-    return 'صيغة رقم المحمول غير صحيحة (8 إلى 20 رقمًا).';
+  if (!/^01\d{9}$/.test(trimmed)) {
+    return 'صيغة رقم المحمول غير صحيحة (يجب أن يتكون من 11 رقمًا ويبدأ بـ 01).';
+  }
+  return null;
+}
+
+export function validateOptionalStation(
+  value: string,
+  allowedStations: readonly string[]
+): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalizedAllowed = allowedStations
+    .map((s) => String(s || '').trim())
+    .filter(Boolean);
+  if (!normalizedAllowed.includes(trimmed)) {
+    return 'المحطة المختارة غير موجودة في قائمة المحطات المعتمدة بالإعدادات.';
   }
   return null;
 }

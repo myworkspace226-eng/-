@@ -1,4 +1,5 @@
 import {
+  AppSettings,
   ApplicationCategory,
   ApplicationJobDetailsChanges,
   ApplicationKind,
@@ -38,11 +39,38 @@ import {
 } from '../utils/validation';
 import {
   DEFAULT_REHIRE_GAP_MONTHS,
-  getApplicableDocItemsByNationality,
+  sanitizeForeignDocumentItems,
   sanitizeRehireGapMonths,
 } from './storageService';
 
-export { getApplicableDocItemsByNationality };
+export function getApplicableDocItemsForIdentity(
+  nationalityType: NationalityType | undefined | null,
+  gender?: GenderType | string | null,
+  settings?: Pick<
+    AppSettings,
+    'documentItems' | 'foreignDocumentItems' | 'maleOnlyDocLabels'
+  > | null
+): string[] {
+  void gender;
+  if (nationalityType === 'foreign') {
+    return sanitizeForeignDocumentItems(settings?.foreignDocumentItems);
+  }
+  return Array.isArray(settings?.documentItems) ? [...settings.documentItems] : [];
+}
+
+export function getApplicableDocItemsByNationality(
+  person?: Pick<PersonRecord, 'nationalityType'> | null,
+  settings?: Pick<
+    AppSettings,
+    'documentItems' | 'foreignDocumentItems' | 'maleOnlyDocLabels'
+  > | null
+): string[] {
+  return getApplicableDocItemsForIdentity(
+    person?.nationalityType,
+    undefined,
+    settings
+  );
+}
 import {
   DEFAULT_LETTERHEAD,
   deriveGenderFromEgyptianId,
@@ -446,7 +474,7 @@ export interface ManagerDecisionInput {
   applicationId: string;
   decision: 'معتمد' | 'مرفوض' | 'لم يحضر';
   category?: ApplicationCategory;
-  practicalTest?: PracticalTestStatus;
+  practicalTest?: PracticalTestStatus | PracticalTestOption;
   interviewDate?: string;
   department?: string;
   jobTitle?: string;
@@ -527,7 +555,7 @@ export function applyManagerDecision(
         ...item,
         status: 'معتمد' as ApplicationStatus,
         category: input.category || item.category,
-        practicalTest: input.practicalTest || item.practicalTest,
+        practicalTest: (input.practicalTest || item.practicalTest) as PracticalTestStatus | undefined,
         interviewDate: cleanInterviewDate,
         department: input.department!.trim(),
         jobTitle: input.jobTitle!.trim(),
@@ -545,7 +573,7 @@ export function applyManagerDecision(
       ...item,
       status: input.decision as ApplicationStatus,
       category: input.category || item.category,
-      practicalTest: input.practicalTest || item.practicalTest,
+      practicalTest: (input.practicalTest || item.practicalTest) as PracticalTestStatus | undefined,
       interviewDate: cleanInterviewDate,
       rejectionOrNoShowReason: input.rejectionOrNoShowReason!.trim(),
       managerNotes: (input.managerNotes || '').trim(),
@@ -645,10 +673,55 @@ function isValidISOCalendarDate(value: string): boolean {
   );
 }
 
+export const PRACTICAL_TEST_OPTIONS = [
+  'تم',
+  'تحت الاختبار',
+  'لم يتم',
+  'غير مطلوب',
+] as const;
+export type PracticalTestOption = (typeof PRACTICAL_TEST_OPTIONS)[number];
+
+/**
+ * Pure helper: true iff the person is non-archived, has an active non-archived
+ * employment period, and that period's linked non-archived application has
+ * practicalTest === 'تحت الاختبار'.
+ */
+export function personUnderPracticalTest(
+  db: PrintexDatabase,
+  personId: string
+): boolean {
+  const person = db.people.find((p) => p.id === personId);
+  if (!person || person.archived) return false;
+
+  const activePeriods = db.employmentPeriods.filter(
+    (p) => p.personId === personId && !p.archived && p.status === 'نشط'
+  );
+  if (activePeriods.length === 0) return false;
+
+  return activePeriods.some((period) => {
+    const linkedApp = db.applications.find((app) => {
+      if (app.archived || app.personId !== personId) return false;
+      if (period.applicationId) {
+        return app.id === period.applicationId;
+      }
+      return Boolean(app.employmentPeriodId) && app.employmentPeriodId === period.id;
+    });
+    return String(linkedApp?.practicalTest || '').trim() === 'تحت الاختبار';
+  });
+}
+
+export interface ExtendedApplicationJobDetailsChanges
+  extends Omit<ApplicationJobDetailsChanges, 'practicalTest'> {
+  practicalTest?: PracticalTestStatus | PracticalTestOption | '';
+  registrationDate?: string;
+  actualStartDate?: string;
+  stationAtApplication?: string;
+}
+
 export function updateApplicationJobDetails(
   db: PrintexDatabase,
   applicationId: string,
-  changes: ApplicationJobDetailsChanges,
+  changes: ExtendedApplicationJobDetailsChanges,
   options?: { isReadOnly?: boolean }
 ): PrintexDatabase {
   const msgs = AR.people.profile.editJobModal;
@@ -661,11 +734,20 @@ export function updateApplicationJobDetails(
     throw new Error('لم يتم العثور على طلب التوظيف المطلوب.');
   }
 
+  const linkedPeriod = db.employmentPeriods.find((period) =>
+    period.applicationId
+      ? period.applicationId === app.id
+      : Boolean(app.employmentPeriodId) && period.id === app.employmentPeriodId
+  );
+
   const allowedDepartments = Array.isArray(db.settings?.departments)
     ? db.settings.departments.map((d) => String(d || '').trim()).filter(Boolean)
     : [];
   const allowedJobTitles = Array.isArray(db.settings?.jobTitles)
     ? db.settings.jobTitles.map((j) => String(j || '').trim()).filter(Boolean)
+    : [];
+  const allowedStations = Array.isArray(db.settings?.stations)
+    ? db.settings.stations.map((s) => String(s || '').trim()).filter(Boolean)
     : [];
   const requiresDeptAndJob = app.status === 'معتمد' || app.status === 'باشر';
 
@@ -705,10 +787,25 @@ export function updateApplicationJobDetails(
   let nextPracticalTest = app.practicalTest;
   if (changes.practicalTest !== undefined) {
     const trimmed = String(changes.practicalTest).trim();
-    if (trimmed && trimmed !== 'تم' && trimmed !== 'غير مطلوب') {
+    const isAllowedPracticalTest = (
+      PRACTICAL_TEST_OPTIONS as readonly string[]
+    ).includes(trimmed);
+    if (trimmed && !isAllowedPracticalTest) {
       throw new Error(msgs.invalidPracticalTestError);
     }
     nextPracticalTest = trimmed ? (trimmed as PracticalTestStatus) : undefined;
+  }
+
+  let nextRegistrationDate = (app.registrationDate || '').trim();
+  if (changes.registrationDate !== undefined) {
+    const trimmed = String(changes.registrationDate).trim();
+    if (!trimmed) {
+      throw new Error(msgs.requiredRegistrationDateError);
+    }
+    if (!isValidISOCalendarDate(trimmed)) {
+      throw new Error(msgs.invalidRegistrationDateError);
+    }
+    nextRegistrationDate = trimmed;
   }
 
   let nextApprovalDate = app.approvalDate;
@@ -721,6 +818,61 @@ export function updateApplicationJobDetails(
       throw new Error(msgs.requiredApprovalDateError);
     }
     nextApprovalDate = trimmed || undefined;
+  }
+
+  const prevAppActualStartDate = (
+    (app as ApplicationRecord & { actualStartDate?: string }).actualStartDate ||
+    linkedPeriod?.actualStartDate ||
+    ''
+  ).trim();
+  let nextActualStartDate = prevAppActualStartDate;
+  let actualStartDateChanged = false;
+  if (changes.actualStartDate !== undefined) {
+    const trimmed = String(changes.actualStartDate).trim();
+    if (!linkedPeriod) {
+      throw new Error(msgs.actualStartDateNoPeriodError);
+    }
+    if (!trimmed) {
+      if (prevAppActualStartDate) {
+        throw new Error(msgs.requiredActualStartDateError);
+      }
+      nextActualStartDate = '';
+    } else {
+      if (!isValidISOCalendarDate(trimmed)) {
+        throw new Error(msgs.invalidActualStartDateError);
+      }
+      nextActualStartDate = trimmed;
+    }
+    actualStartDateChanged = nextActualStartDate !== prevAppActualStartDate;
+  }
+
+  let nextStationAtApplication = (app.stationAtApplication || '').trim();
+  if (changes.stationAtApplication !== undefined) {
+    const trimmed = String(changes.stationAtApplication).trim();
+    if (trimmed && !allowedStations.includes(trimmed)) {
+      throw new Error(msgs.invalidStationError);
+    }
+    nextStationAtApplication = trimmed;
+  }
+
+  const anyDateChangeRequested =
+    changes.registrationDate !== undefined ||
+    changes.approvalDate !== undefined ||
+    changes.actualStartDate !== undefined;
+  if (anyDateChangeRequested) {
+    const effReg = nextRegistrationDate;
+    const effApproval = (nextApprovalDate || '').trim();
+    const effStart = linkedPeriod ? nextActualStartDate : '';
+
+    if (effReg && effApproval && effReg > effApproval) {
+      throw new Error(msgs.dateOrderRegApprovalError);
+    }
+    if (effApproval && effStart && effApproval > effStart) {
+      throw new Error(msgs.dateOrderApprovalStartError);
+    }
+    if (effReg && effStart && effReg > effStart) {
+      throw new Error(msgs.dateOrderRegStartError);
+    }
   }
 
   const person = db.people.find((p) => p.id === app.personId);
@@ -749,46 +901,79 @@ export function updateApplicationJobDetails(
   pushLog(msgs.auditFields.department, app.department, nextDepartment);
   pushLog(msgs.auditFields.jobTitle, app.jobTitle, nextJobTitle);
   pushLog(msgs.auditFields.practicalTest, app.practicalTest, nextPracticalTest);
+  pushLog(
+    msgs.auditFields.registrationDate,
+    app.registrationDate,
+    nextRegistrationDate
+  );
   pushLog(msgs.auditFields.approvalDate, app.approvalDate, nextApprovalDate);
+  if (linkedPeriod && actualStartDateChanged) {
+    pushLog(
+      msgs.auditFields.actualStartDate,
+      prevAppActualStartDate,
+      nextActualStartDate
+    );
+  }
+  pushLog(
+    msgs.auditFields.stationAtApplication,
+    app.stationAtApplication,
+    nextStationAtApplication
+  );
 
   if (logs.length === 0) {
     return db;
   }
 
-  const nextApplications = db.applications.map((item) =>
-    item.id === app.id
-      ? {
-          ...item,
-          category: nextCategory,
-          department: nextDepartment,
-          jobTitle: nextJobTitle,
-          practicalTest: nextPracticalTest,
-          approvalDate: nextApprovalDate,
-          updatedAt: now,
-        }
-      : item
-  );
+  const nextApplications = db.applications.map((item) => {
+    if (item.id !== app.id) return item;
+    const updated: ApplicationRecord & { actualStartDate?: string } = {
+      ...item,
+      category: nextCategory,
+      department: nextDepartment,
+      jobTitle: nextJobTitle,
+      practicalTest: nextPracticalTest,
+      registrationDate: nextRegistrationDate,
+      approvalDate: nextApprovalDate,
+      stationAtApplication: nextStationAtApplication,
+      updatedAt: now,
+    };
+    if (linkedPeriod && actualStartDateChanged) {
+      updated.actualStartDate = nextActualStartDate;
+    }
+    return updated;
+  });
 
   const deptOrJobChanged =
     (app.department || '') !== (nextDepartment || '') ||
     (app.jobTitle || '') !== (nextJobTitle || '');
 
   let periodsChanged = false;
-  const nextPeriods = deptOrJobChanged
-    ? db.employmentPeriods.map((period) => {
-        const isLinked = period.applicationId
-          ? period.applicationId === app.id
-          : Boolean(app.employmentPeriodId) && period.id === app.employmentPeriodId;
-        if (!isLinked) return period;
-        periodsChanged = true;
-        return {
-          ...period,
-          department: nextDepartment || '',
-          jobTitle: nextJobTitle || '',
-          updatedAt: now,
-        };
-      })
-    : db.employmentPeriods;
+  const nextPeriods =
+    deptOrJobChanged || actualStartDateChanged
+      ? db.employmentPeriods.map((period) => {
+          const isLinked = period.applicationId
+            ? period.applicationId === app.id
+            : Boolean(app.employmentPeriodId) && period.id === app.employmentPeriodId;
+          if (!isLinked) return period;
+          periodsChanged = true;
+          return {
+            ...period,
+            ...(deptOrJobChanged
+              ? {
+                  department: nextDepartment || '',
+                  jobTitle: nextJobTitle || '',
+                }
+              : {}),
+            ...(actualStartDateChanged
+              ? {
+                  actualStartDate: nextActualStartDate,
+                  startDateUnknown: false,
+                }
+              : {}),
+            updatedAt: now,
+          };
+        })
+      : db.employmentPeriods;
 
   return {
     ...db,
@@ -1947,9 +2132,7 @@ export function getPersonMissingFields(
     missingKeys.push('identity');
   }
 
-  if (!person.phone?.trim()) missingKeys.push('phone');
   if (!person.address?.trim()) missingKeys.push('address');
-  if (!person.station?.trim()) missingKeys.push('station');
   if (!resolvePersonGender(person)) missingKeys.push('gender');
   if (!person.religion) missingKeys.push('religion');
 

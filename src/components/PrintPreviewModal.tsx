@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Printer,
   FileDown,
+  FileText,
   X,
   ZoomIn,
   ZoomOut,
@@ -18,6 +19,7 @@ import {
   formatDateTimeDDMMYYYYHHMM,
   getFormPrintMeta,
 } from '../utils/printFormatters';
+import { exportHiringFormToWord } from '../utils/wordFormExporter';
 import { FormPrintRenderer, resolveFormRecords } from './forms/FormPrintRenderer';
 import { AR } from '../strings/ar';
 
@@ -43,7 +45,7 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(0.85);
-  const [busyAction, setBusyAction] = useState<'print' | 'pdf' | null>(null);
+  const [busyAction, setBusyAction] = useState<'print' | 'pdf' | 'word' | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -165,6 +167,32 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
     }
   };
 
+  const handleExportWord = async () => {
+    if (busyAction || !resolved.ok) return;
+    setBusyAction('word');
+    setFeedback(null);
+    try {
+      await exportHiringFormToWord({
+        person: resolved.data.person,
+        application: resolved.data.application,
+        period: resolved.data.period,
+        letterhead: db.settings.letterhead,
+        printedAt,
+        theme: db.settings.printTheme,
+        customSections: db.settings.customSections,
+      });
+      setFeedback({ type: 'success', message: AR.forms.preview.wordExportSuccess });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : AR.forms.preview.wordExportError;
+      setFeedback({ type: 'error', message: msg });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col bg-slate-900/75 no-print"
@@ -238,6 +266,20 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
                 ? AR.forms.preview.preparingPrint
                 : AR.forms.preview.printButton}
             </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={Boolean(busyAction) || !resolved.ok}
+            onClick={handleExportWord}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-sky-900 bg-white border border-sky-300 hover:bg-sky-50 disabled:opacity-50 rounded transition-colors whitespace-nowrap"
+          >
+            {busyAction === 'word' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <FileText className="w-4 h-4" />
+            )}
+            <span>{AR.forms.preview.exportWordButton}</span>
           </button>
 
           <button

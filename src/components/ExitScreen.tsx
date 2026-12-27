@@ -241,16 +241,16 @@ export const ExitScreen: React.FC<ExitScreenProps> = ({
                   : AR.exitScreen.noActiveWorkers}
               </div>
             ) : (
-              <div className="overflow-x-auto border border-slate-200 rounded max-h-64 overflow-y-auto">
+              <div className="overflow-x-auto">
                 <table className="w-full text-xs text-right">
-                  <thead className="bg-slate-100 border-b border-slate-200 text-slate-700 sticky top-0">
+                  <thead className="bg-slate-100 border-b border-slate-200 text-slate-700">
                     <tr>
-                      <th className="px-3 py-2 font-semibold">الكود</th>
-                      <th className="px-3 py-2 font-semibold">الاسم</th>
-                      <th className="px-3 py-2 font-semibold">الرقم القومي / الجواز</th>
-                      <th className="px-3 py-2 font-semibold">القسم</th>
-                      <th className="px-3 py-2 font-semibold">الوظيفة</th>
-                      <th className="px-3 py-2 font-semibold">تاريخ المباشرة</th>
+                      <th className="px-3.5 py-2.5 font-semibold">الكود</th>
+                      <th className="px-3.5 py-2.5 font-semibold">الاسم</th>
+                      <th className="px-3.5 py-2.5 font-semibold">الرقم القومي / الجواز</th>
+                      <th className="px-3.5 py-2.5 font-semibold">القسم</th>
+                      <th className="px-3.5 py-2.5 font-semibold">الوظيفة</th>
+                      <th className="px-3.5 py-2.5 font-semibold">تاريخ المباشرة</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
@@ -276,18 +276,18 @@ export const ExitScreen: React.FC<ExitScreenProps> = ({
                               : 'hover:bg-slate-50'
                           }`}
                         >
-                          <td className="px-3 py-2 font-mono tabular-nums font-bold text-[#14476B]">
+                          <td className="px-3.5 py-2 font-mono tabular-nums font-bold text-[#14476B]">
                             {period.employeeCode}
                           </td>
-                          <td className="px-3 py-2 font-semibold text-slate-900">
+                          <td className="px-3.5 py-2 font-semibold text-slate-900">
                             {person.fullNameAr}
                           </td>
-                          <td className="px-3 py-2 font-mono tabular-nums ltr-field text-right">
+                          <td className="px-3.5 py-2 font-mono tabular-nums ltr-field text-right">
                             {formatIdentityDisplay(person)}
                           </td>
-                          <td className="px-3 py-2">{period.department || '—'}</td>
-                          <td className="px-3 py-2">{period.jobTitle || '—'}</td>
-                          <td className="px-3 py-2 tabular-nums">
+                          <td className="px-3.5 py-2">{period.department || '—'}</td>
+                          <td className="px-3.5 py-2">{period.jobTitle || '—'}</td>
+                          <td className="px-3.5 py-2 tabular-nums">
                             {period.actualStartDate}
                           </td>
                         </tr>

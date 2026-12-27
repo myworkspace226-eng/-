@@ -23,6 +23,8 @@ import {
   applyManagerDecision,
   formatApplicationKindBadge,
   inspectEmployeeCode,
+  PRACTICAL_TEST_OPTIONS,
+  PracticalTestOption,
   resolveApplicationKind,
   softDeleteApplication,
   startEmploymentPeriod,
@@ -137,7 +139,9 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
   // Manager Decision Form State
   const [decision, setDecision] = useState<'معتمد' | 'مرفوض' | 'لم يحضر'>('معتمد');
   const [category, setCategory] = useState<ApplicationCategory | ''>('');
-  const [practicalTest, setPracticalTest] = useState<PracticalTestStatus | ''>('');
+  const [practicalTest, setPracticalTest] = useState<
+    PracticalTestStatus | PracticalTestOption | ''
+  >('');
   const [interviewDate, setInterviewDate] = useState('');
   const [department, setDepartment] = useState('');
   const [jobTitle, setJobTitle] = useState('');
@@ -943,16 +947,24 @@ export const ApplicationWorkflowPanel: React.FC<ApplicationWorkflowPanelProps> =
                     value={practicalTest}
                     disabled={isReadOnly}
                     onChange={(e) =>
-                      setPracticalTest(e.target.value as PracticalTestStatus | '')
+                      setPracticalTest(
+                        e.target.value as PracticalTestStatus | PracticalTestOption | ''
+                      )
                     }
                     className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B]"
                   >
                     <option value="">{AR.workflow.practicalTestSelectDefault}</option>
-                    {AR.workflow.practicalTestOptions.map((opt) => (
+                    {PRACTICAL_TEST_OPTIONS.map((opt) => (
                       <option key={opt} value={opt}>
                         {opt}
                       </option>
                     ))}
+                    {practicalTest &&
+                      !(PRACTICAL_TEST_OPTIONS as readonly string[]).includes(
+                        practicalTest
+                      ) && (
+                        <option value={practicalTest}>{practicalTest}</option>
+                      )}
                   </select>
                 </div>
 

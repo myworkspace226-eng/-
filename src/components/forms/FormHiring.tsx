@@ -14,7 +14,10 @@ import {
   sanitizePrintSections,
   sanitizePrintTheme,
 } from '../../services/storageService';
-import { formatApplicationKindBadge } from '../../services/hrOperations';
+import {
+  formatApplicationKindBadge,
+  PRACTICAL_TEST_OPTIONS,
+} from '../../services/hrOperations';
 import {
   normalizeMaritalForGender,
   normalizeReligionForGender,
@@ -297,14 +300,15 @@ export const FormHiring: React.FC<FormHiringProps> = ({
         <tbody>
           <tr>
             <th className="w-[28mm] align-top">{AR.forms.sections.notes}</th>
-            <td className="align-top">
+            <td className="align-top h-[14mm]">
               {combinedNotes ? (
-                <div className="hr-notes-content whitespace-pre-wrap break-words leading-snug">
+                <div className="hr-notes-content min-h-[12mm] align-top whitespace-pre-wrap break-words leading-snug">
                   {combinedNotes}
                 </div>
               ) : (
-                <div className="py-0.5">
-                  <div className="hr-notes-blank-line border-b border-dotted border-slate-400" />
+                <div className="min-h-[12mm] align-top" aria-label="فراغ للملاحظات">
+                  <div className="h-[6mm] border-b border-dotted border-slate-400" />
+                  <div className="h-[6mm]" />
                 </div>
               )}
             </td>
@@ -560,7 +564,13 @@ export const FormHiring: React.FC<FormHiringProps> = ({
                 </td>
                 <th>{AR.forms.fields.practicalTest}</th>
                 <td>
-                  <PrintValue value={application.practicalTest} />
+                  <PrintValue
+                    value={
+                      PRACTICAL_TEST_OPTIONS.find(
+                        (opt) => opt === safePrintText(application.practicalTest)
+                      ) || safePrintText(application.practicalTest)
+                    }
+                  />
                 </td>
               </tr>
 
@@ -614,7 +624,7 @@ export const FormHiring: React.FC<FormHiringProps> = ({
             </div>
           </div>
 
-          <div className="hr-salary-isolated-box flex items-center justify-between gap-2 text-[9pt]">
+          <div className="hr-salary-isolated-box flex items-center justify-start gap-2 text-[9pt]">
             <span className="font-bold text-slate-900 shrink-0">
               {AR.forms.fields.applicationKind}:
             </span>

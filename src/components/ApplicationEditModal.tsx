@@ -2,12 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Briefcase, Save, X } from 'lucide-react';
 import {
   ApplicationCategory,
-  ApplicationJobDetailsChanges,
   ApplicationRecord,
   PracticalTestStatus,
   PrintexDatabase,
 } from '../types/hr';
-import { updateApplicationJobDetails } from '../services/hrOperations';
+import {
+  ExtendedApplicationJobDetailsChanges,
+  PRACTICAL_TEST_OPTIONS,
+  PracticalTestOption,
+  updateApplicationJobDetails,
+} from '../services/hrOperations';
 import { AR } from '../strings/ar';
 
 export interface ApplicationEditModalProps {
@@ -45,15 +49,43 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
     [db.settings.jobTitles]
   );
 
+  const allowedStations = useMemo(
+    () =>
+      Array.isArray(db.settings.stations)
+        ? db.settings.stations.map((s) => String(s || '').trim()).filter(Boolean)
+        : [],
+    [db.settings.stations]
+  );
+
+  const linkedPeriod = useMemo(() => {
+    if (!application) return undefined;
+    return db.employmentPeriods.find((period) =>
+      period.applicationId
+        ? period.applicationId === application.id
+        : Boolean(application.employmentPeriodId) &&
+          period.id === application.employmentPeriodId
+    );
+  }, [application, db.employmentPeriods]);
+
   const initialCategory = (application?.category || '') as ApplicationCategory | '';
   const initialDepartmentRaw = (application?.department || '').trim();
   const initialJobTitleRaw = (application?.jobTitle || '').trim();
+  const initialStationRaw = (application?.stationAtApplication || '').trim();
   const initialDepartmentInSettings =
     !initialDepartmentRaw || allowedDepartments.includes(initialDepartmentRaw);
   const initialJobTitleInSettings =
     !initialJobTitleRaw || allowedJobTitles.includes(initialJobTitleRaw);
+  const initialStationInSettings =
+    !initialStationRaw || allowedStations.includes(initialStationRaw);
   const initialPracticalTest = (application?.practicalTest || '') as PracticalTestStatus | '';
+  const initialRegistrationDate = (application?.registrationDate || '').trim();
   const initialApprovalDate = (application?.approvalDate || '').trim();
+  const initialActualStartDate = (
+    (application as (ApplicationRecord & { actualStartDate?: string }) | null)
+      ?.actualStartDate ||
+    linkedPeriod?.actualStartDate ||
+    ''
+  ).trim();
 
   const [category, setCategory] = useState<ApplicationCategory | ''>(initialCategory);
   const [department, setDepartment] = useState<string>(
@@ -64,10 +96,16 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
     initialJobTitleInSettings ? initialJobTitleRaw : ''
   );
   const [jobTitleTouched, setJobTitleTouched] = useState(false);
-  const [practicalTest, setPracticalTest] = useState<PracticalTestStatus | ''>(
-    initialPracticalTest
+  const [stationAtApplication, setStationAtApplication] = useState<string>(
+    initialStationInSettings ? initialStationRaw : ''
   );
+  const [stationTouched, setStationTouched] = useState(false);
+  const [practicalTest, setPracticalTest] = useState<
+    PracticalTestStatus | PracticalTestOption | ''
+  >(initialPracticalTest);
+  const [registrationDate, setRegistrationDate] = useState<string>(initialRegistrationDate);
   const [approvalDate, setApprovalDate] = useState<string>(initialApprovalDate);
+  const [actualStartDate, setActualStartDate] = useState<string>(initialActualStartDate);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -76,15 +114,37 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
     setCategory((application.category || '') as ApplicationCategory | '');
     const deptRaw = (application.department || '').trim();
     const jobRaw = (application.jobTitle || '').trim();
+    const stationRaw = (application.stationAtApplication || '').trim();
     setDepartment(allowedDepartments.includes(deptRaw) ? deptRaw : '');
     setDepartmentTouched(false);
     setJobTitle(allowedJobTitles.includes(jobRaw) ? jobRaw : '');
     setJobTitleTouched(false);
-    setPracticalTest((application.practicalTest || '') as PracticalTestStatus | '');
+    setStationAtApplication(allowedStations.includes(stationRaw) ? stationRaw : '');
+    setStationTouched(false);
+    setPracticalTest(
+      (application.practicalTest || '') as PracticalTestStatus | PracticalTestOption | ''
+    );
+    setRegistrationDate((application.registrationDate || '').trim());
     setApprovalDate((application.approvalDate || '').trim());
+    setActualStartDate(
+      (
+        (application as ApplicationRecord & { actualStartDate?: string })
+          .actualStartDate ||
+        linkedPeriod?.actualStartDate ||
+        ''
+      ).trim()
+    );
     setErrorMsg(null);
     setIsSaving(false);
-  }, [isOpen, application?.id, application, allowedDepartments, allowedJobTitles]);
+  }, [
+    isOpen,
+    application?.id,
+    application,
+    allowedDepartments,
+    allowedJobTitles,
+    allowedStations,
+    linkedPeriod?.actualStartDate,
+  ]);
 
   if (!isOpen || !application) {
     return null;
@@ -101,7 +161,7 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
       return;
     }
 
-    const changes: ApplicationJobDetailsChanges = {};
+    const changes: ExtendedApplicationJobDetailsChanges = {};
     if (category !== initialCategory) {
       changes.category = category;
     }
@@ -121,11 +181,25 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
       changes.jobTitle = jobTitle;
     }
 
+    if (initialStationInSettings) {
+      if (stationAtApplication !== initialStationRaw) {
+        changes.stationAtApplication = stationAtApplication;
+      }
+    } else if (stationTouched) {
+      changes.stationAtApplication = stationAtApplication;
+    }
+
     if (practicalTest !== initialPracticalTest) {
       changes.practicalTest = practicalTest;
     }
+    if (registrationDate.trim() !== initialRegistrationDate) {
+      changes.registrationDate = registrationDate.trim();
+    }
     if (approvalDate.trim() !== initialApprovalDate) {
       changes.approvalDate = approvalDate.trim();
+    }
+    if (linkedPeriod && actualStartDate.trim() !== initialActualStartDate) {
+      changes.actualStartDate = actualStartDate.trim();
     }
 
     if (Object.keys(changes).length === 0) {
@@ -230,17 +304,25 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
                 value={practicalTest}
                 disabled={isReadOnly || isSaving}
                 onChange={(e) => {
-                  setPracticalTest(e.target.value as PracticalTestStatus | '');
+                  setPracticalTest(
+                    e.target.value as PracticalTestStatus | PracticalTestOption | ''
+                  );
                   setErrorMsg(null);
                 }}
                 className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100"
               >
                 <option value="">{AR.workflow.practicalTestSelectDefault}</option>
-                {AR.workflow.practicalTestOptions.map((opt) => (
+                {PRACTICAL_TEST_OPTIONS.map((opt) => (
                   <option key={opt} value={opt}>
                     {opt}
                   </option>
                 ))}
+                {initialPracticalTest &&
+                  !(PRACTICAL_TEST_OPTIONS as readonly string[]).includes(
+                    initialPracticalTest
+                  ) && (
+                    <option value={initialPracticalTest}>{initialPracticalTest}</option>
+                  )}
               </select>
             </div>
 
@@ -312,7 +394,28 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
               )}
             </div>
 
-            <div className="sm:col-span-2">
+            <div>
+              <label
+                htmlFor="edit-app-registration-date"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                {msgs.registrationDate}
+              </label>
+              <input
+                id="edit-app-registration-date"
+                name="registrationDate"
+                type="date"
+                value={registrationDate}
+                disabled={isReadOnly || isSaving}
+                onChange={(e) => {
+                  setRegistrationDate(e.target.value);
+                  setErrorMsg(null);
+                }}
+                className="w-full px-3 py-1.5 text-sm tabular-nums bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100"
+              />
+            </div>
+
+            <div>
               <label
                 htmlFor="edit-app-approval-date"
                 className="block font-semibold text-slate-700 mb-1"
@@ -331,6 +434,65 @@ export const ApplicationEditModal: React.FC<ApplicationEditModalProps> = ({
                 }}
                 className="w-full px-3 py-1.5 text-sm tabular-nums bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100"
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-app-actual-start-date"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                {msgs.actualStartDate}
+              </label>
+              <input
+                id="edit-app-actual-start-date"
+                name="actualStartDate"
+                type="date"
+                value={linkedPeriod ? actualStartDate : ''}
+                disabled={isReadOnly || isSaving || !linkedPeriod}
+                onChange={(e) => {
+                  setActualStartDate(e.target.value);
+                  setErrorMsg(null);
+                }}
+                className="w-full px-3 py-1.5 text-sm tabular-nums bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100 disabled:text-slate-500"
+              />
+              {!linkedPeriod && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {msgs.actualStartDateDisabledHint}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-app-station"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                {msgs.stationAtApplication}
+              </label>
+              <select
+                id="edit-app-station"
+                name="stationAtApplication"
+                value={stationAtApplication}
+                disabled={isReadOnly || isSaving}
+                onChange={(e) => {
+                  setStationAtApplication(e.target.value);
+                  setStationTouched(true);
+                  setErrorMsg(null);
+                }}
+                className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14476B] disabled:bg-slate-100"
+              >
+                <option value="">{msgs.stationSelectDefault}</option>
+                {allowedStations.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+              {!initialStationInSettings && !stationTouched && (
+                <p className="mt-1 text-[11px] text-amber-800">
+                  {msgs.legacyValueWarning} «{initialStationRaw}»
+                </p>
+              )}
             </div>
           </div>
 
